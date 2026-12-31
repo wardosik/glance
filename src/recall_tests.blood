@@ -53,3 +53,12 @@ test "light cleanup is explicit and preserves numeric and multilingual text" {
     assert light_cleanup("Élodie, i'm here !", true) == "Élodie, I'm here!"
     assert light_cleanup("", true).is_empty()
 }
+
+test "dual export keeps source identity after changing the input setting" {
+    let s = Session { translate: false }
+    let _ = feed(mut s, "Mac words", 0, true, 100)
+    let _ = feed(mut s, "My words", 1000, true, 120)
+    let _ = feed(mut s, "Unfinished", 0, false, 150)
+    assert export_lines(s, true) == "[Mac] Mac words\n\n[Mic] My words\n"
+    assert dictation(s, 180, 30000) == "My words"
+}

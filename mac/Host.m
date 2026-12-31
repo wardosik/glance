@@ -127,6 +127,7 @@ static void setType(NSInteger points) {
     secondaryHeight = sampleHeight(translation,@"א\nא");
     sourceFlow = [[CaptionFlow alloc] initWithField:original];
     targetFlow = [[CaptionFlow alloc] initWithField:translation];
+    sourceFlow.outlined = targetFlow.outlined = surface.tileAlpha<.5 && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
     sizeValue.stringValue = @(points).stringValue;
     buttons[0].enabled = points > 12;
     buttons[1].enabled = points < 24;
@@ -168,7 +169,7 @@ static void setType(NSInteger points) {
 static void applyBackground(double value) {
     surface.tileAlpha = MAX(0,MIN(1,value));
     BOOL clear = surface.tileAlpha < .5 && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
-    panel.hasShadow = !clear;
+    panel.hasShadow = !clear && !surface.ribbon;
     NSShadow *shadow = nil;
     if (clear) {
         shadow = NSShadow.new;
@@ -178,6 +179,8 @@ static void applyBackground(double value) {
     }
     original.shadow = translation.shadow = shadow;
     surface.needsDisplay = YES;
+    sourceFlow.outlined = targetFlow.outlined = clear;
+    if (panel.visible && rawLine.length) render(rawLine,rawTarget,NO,lastLayout,lastDual);
 }
 static void prepareTools(void) {
     tools = [[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,220,34)
@@ -317,6 +320,7 @@ static void resetStreams(void) {
 @end
 
 void toggleDashboard(void) {
+    if (island.menuHeight<28) { showWorkspace(); return; }
     [island expand:!island.expanded animated:YES];
     if (island.expanded) [compactPanel makeKeyWindow];
 }
@@ -338,8 +342,7 @@ static void showIsland(void) {
         island.action = ^(NSInteger index) {
             if (index == 0) showWorkspace();
             if (index == 1) toggleCaptions();
-            if (index == 2) markChapter();
-            if (index == 3 && !finishing) post(Toggle,0,nil);
+            if (index == 2 && !finishing) post(Toggle,0,nil);
         };
         compactPanel.contentView = island;
         notchHandle = [[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,23,20)
@@ -363,14 +366,14 @@ static void showIsland(void) {
     for (NSScreen *d in NSScreen.screens) if (d.safeAreaInsets.top>0) { display=d; break; }
     CGFloat top = display.safeAreaInsets.top;
     CGFloat camera = top ? NSWidth(display.frame)-NSWidth(display.auxiliaryTopLeftArea)-NSWidth(display.auxiliaryTopRightArea) : 0;
-    island.hasCutout = top >= 20 && camera > 0;
+    island.hasCutout = top >= 28 && camera > 0;
     if (island.hasCutout) [notchHandle setFrameOrigin:NSMakePoint(NSMinX(display.auxiliaryTopRightArea)+1,
         round(NSMaxY(display.frame)-top/2-10))];
     island.cameraWidth = MAX(camera,166);
-    island.menuHeight = MAX(top,29);
-    island.topEdge = top ? NSMaxY(display.frame) : NSMaxY(display.visibleFrame);
-    // Sit just under the physical cutout. No menu or toolbar sized hit region.
-    island.collapsed = NSMakeRect(round(NSMidX(display.frame)-24),island.topEdge-top-2,48,2);
+    island.menuHeight = top ?: MIN(29,NSMaxY(display.frame)-NSMaxY(display.visibleFrame));
+    island.topEdge = NSMaxY(display.frame);
+    // Keep the listening indicator inside the menu bar.
+    island.collapsed = NSMakeRect(round(NSMidX(display.frame)-24),island.topEdge-MAX(top,2),48,2);
     [island expand:island.expanded animated:NO];
     refreshDashboard();
 }
@@ -381,7 +384,7 @@ void refreshDashboard(void) {
     island.captions = captions;
     island.mode = inputName();
     island.languages = starting ? @"STARTING" : finishing ? @"ENDING" : live ? @"● LIVE" : @"IDLE";
-    island.privacy = historyNotice();
+    island.dual = bothInputs();
     [island refresh];
     if (!island.expanded) {
         if (island.listening || island.busy) [compactPanel orderFrontRegardless];
@@ -402,6 +405,17 @@ static void hideCaptionWindow(void) {
     [sourceFlow reset];
     [targetFlow reset];
     rawLine = rawTarget = nil;
+    surface.ribbonText=surface.ribbonTranslation=nil;
+    if (island.showingRibbon) {
+        island.showingRibbon=NO;
+        if (!quitting) [island refresh];
+    }
+}
+void enablePlacementCaptions(void) {
+    captions=YES;
+    if (island.expanded) [island expand:NO animated:NO];
+    refreshDashboard();
+    syncCaptions();
 }
 void toggleCaptions(void) {
     captions = !captions;
@@ -438,6 +452,43 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     lastDual = dual;
     if (!stream) resetStreams();
     if (!screen || ![NSScreen.screens containsObject:screen]) screen = NSScreen.mainScreen;
+    NSScreen *notched=nil;
+    if (layout==4) for (NSScreen *d in NSScreen.screens) if (d.safeAreaInsets.top>=28) { notched=d; break; }
+    surface.ribbon=notched!=nil;
+    body.hidden=surface.ribbon;
+    panel.hasShadow=!surface.ribbon && !sourceFlow.outlined;
+    if (surface.ribbon) {
+        [hover invalidate]; hover=nil; [tools orderOut:nil];
+        panel.movableByWindowBackground=NO;
+        panel.scrollEnabled=NO;
+        NSRect left=notched.auxiliaryTopLeftArea, right=notched.auxiliaryTopRightArea;
+        CGFloat h=MIN(notched.safeAreaInsets.top,38);
+        CGFloat available=NSMinX(item.button.window.frame)-NSMinX(right)-6;
+        surface.leftRoom=MIN(196,NSWidth(left));
+        surface.rightRoom=item.button.window.screen==notched ? MAX(0,MIN(68,available)) : 68;
+        NSRect frame=NSMakeRect(NSMaxX(left)-surface.leftRoom,NSMaxY(notched.frame)-h,
+            surface.leftRoom+NSMinX(right)-NSMaxX(left)+surface.rightRoom,h);
+        if (!NSEqualRects(panel.frame,frame)) [panel setFrame:frame display:NO];
+        surface.ribbonText=text;
+        surface.ribbonTranslation=dual ? translated : nil;
+        surface.ribbonTag=!live ? @"TRY" : micLine ? @"MIC" : @"MAC";
+        surface.needsDisplay=YES;
+        if (!panel.visible || panelMotion.closing) [panelMotion reset:surface];
+        panel.ignoresMouseEvents=YES;
+        if (!panel.visible) [panel orderFrontRegardless];
+        island.showingRibbon=YES;
+        if (island.expanded) [compactPanel orderFrontRegardless];
+        else if (notchHandle.visible) [notchHandle orderOut:nil];
+        if (!live) {
+            [timeout invalidate];
+            timeout=[NSTimer scheduledTimerWithTimeInterval:4 repeats:NO block:^(NSTimer *t){ post(Hide,0,nil); }];
+        }
+        return;
+    }
+    if (island.showingRibbon) {
+        island.showingRibbon=NO;
+        [island refresh];
+    }
     NSRect area = screen.visibleFrame;
     CGFloat width = MIN(NSWidth(area)-32,464);
     CGFloat inner = width-46;
@@ -617,6 +668,44 @@ void gc_preview(uint64_t layout,uint64_t lang,bool translate,bool play) {
     }
 }
 
+static NSDictionary *recallBinding(void) {
+    return [NSUserDefaults.standardUserDefaults dictionaryForKey:@"InsertShortcut"] ?:
+        @{@"code":@(kVK_ANSI_V),@"flags":@(optionKey|shiftKey),@"label":@"⌥⇧V"};
+}
+NSString *recallShortcut(void) { return recallBinding()[@"label"]; }
+static BOOL registerRecall(NSDictionary *binding,EventHotKeyRef *ref) {
+    return RegisterEventHotKey([binding[@"code"] unsignedIntValue],[binding[@"flags"] unsignedIntValue],
+        (EventHotKeyID){'Glnc',3},GetApplicationEventTarget(),0,ref)==noErr;
+}
+BOOL changeShortcut(NSEvent *event) {
+    NSUInteger mods=event.modifierFlags;
+    UInt32 flags=0;
+    NSMutableString *label=NSMutableString.string;
+    if (mods & NSEventModifierFlagControl) { flags|=controlKey; [label appendString:@"⌃"]; }
+    if (mods & NSEventModifierFlagOption) { flags|=optionKey; [label appendString:@"⌥"]; }
+    if (mods & NSEventModifierFlagShift) { flags|=shiftKey; [label appendString:@"⇧"]; }
+    if (mods & NSEventModifierFlagCommand) { flags|=cmdKey; [label appendString:@"⌘"]; }
+    NSString *key=event.charactersIgnoringModifiers.uppercaseString;
+    if (!key.length) return NO;
+    unichar c=[key characterAtIndex:0];
+    if (c>=NSF1FunctionKey && c<=NSF20FunctionKey) key=[NSString stringWithFormat:@"F%d",c-NSF1FunctionKey+1];
+    else {
+        if (!(flags & (cmdKey|optionKey|controlKey))) return NO;
+        key=@{@32:@"Space",@13:@"↩",@9:@"Tab",@127:@"⌫",@(NSLeftArrowFunctionKey):@"←",@(NSRightArrowFunctionKey):@"→",
+            @(NSUpArrowFunctionKey):@"↑",@(NSDownArrowFunctionKey):@"↓"}[@(c)] ?: key;
+    }
+    [label appendString:key];
+    NSDictionary *candidate=@{@"code":@(event.keyCode),@"flags":@(flags),@"label":label};
+    if (recallKey && [candidate isEqual:recallBinding()]) return YES;
+    EventHotKeyRef next=NULL;
+    if (!registerRecall(candidate,&next)) return NO;
+    if (recallKey) UnregisterEventHotKey(recallKey);
+    recallKey=NULL; recallDown=NO;
+    if (live && !finishing) recallKey=next;
+    else UnregisterEventHotKey(next);
+    [NSUserDefaults.standardUserDefaults setObject:candidate forKey:@"InsertShortcut"];
+    return YES;
+}
 static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user) {
     EventHotKeyID key;
     if (GetEventParameter(event,kEventParamDirectObject,typeEventHotKeyID,NULL,sizeof(key),NULL,&key)
@@ -668,6 +757,8 @@ static GlanceDelegate *host;
 - (void)stopFromMenu:(id)sender {
     if ((live || starting) && !finishing) post(Toggle,0,nil);
 }
+- (void)copyRecent:(id)sender { post(CopyRecent,recallSeconds()*1000,nil); }
+- (void)openWorkspace:(id)sender { showWorkspace(); }
 - (void)openDashboard:(id)sender { toggleDashboard(); }
 - (NSMenu *)quickMenu {
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Glance"];
@@ -679,8 +770,13 @@ static GlanceDelegate *host;
         NSMenuItem *stop = [menu addItemWithTitle:starting ? @"Cancel Start" : @"Stop Listening"
                                            action:@selector(stopFromMenu:) keyEquivalent:@""];
         stop.target = self;
+        if (live) {
+            NSString *title=[NSString stringWithFormat:@"Copy last %lu seconds%@",(unsigned long)recallSeconds(),bothInputs() ? @" · Mic" : @""];
+            [menu addItemWithTitle:title action:@selector(copyRecent:) keyEquivalent:@""].target=self;
+        }
     }
-    [menu addItemWithTitle:@"Dashboard" action:@selector(openDashboard:) keyEquivalent:@""].target = self;
+    [menu addItemWithTitle:@"Open Workspace" action:@selector(openWorkspace:) keyEquivalent:@""].target = self;
+    [menu addItemWithTitle:@"Notch controls" action:@selector(openDashboard:) keyEquivalent:@""].target = self;
     [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *quit = [menu addItemWithTitle:capturing ? @"Stop & Quit Glance" : @"Quit Glance"
                                       action:@selector(terminate:) keyEquivalent:@"q"];
@@ -696,6 +792,7 @@ static GlanceDelegate *host;
         [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSMinY(sender.bounds)) inView:sender];
         return;
     }
+    updateControls(live,starting,finishing,!blockedShortcut,historyKey!=NULL,position,language,bilingual,lineCount,reviewState);
     showControls(sender);
 }
 - (void)windowDidMove:(NSNotification *)notification {
@@ -821,11 +918,10 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
                 gc_hide();
             }
             if (recording) {
-                [island forgetRecent];
+                [island clearText];
                 resetSuggestions();
                 beginHistory();
-                if (RegisterEventHotKey(kVK_ANSI_V,optionKey|shiftKey,(EventHotKeyID){'Glnc',3},
-                                        GetApplicationEventTarget(),0,&recallKey) != noErr) recallKey = NULL;
+                if (!registerRecall(recallBinding(),&recallKey)) recallKey=NULL;
                 if (gc_rolling()) {
                     expiry = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
                         post(ExpireHistory,historyMode()==2 ? 120000 : recallSeconds()*1000,nil);
@@ -901,20 +997,19 @@ Event gc_next(void) {
                 if (action == Final || action == Partial) value = applyTerms(value);
                 if (action == Final && !finishing) observeTerms(value);
                 if (action == Final && live) recordWords(value,useMicrophone() && (!bothInputs() || [event[1] unsignedIntegerValue]>=1000));
-                if (action == Clear) { forgetSession(); resetSuggestions(); [island clearText]; [island forgetRecent]; }
+                if (action == Clear) { forgetSession(); resetSuggestions(); [island clearText]; }
                 if (action == Stopped || action == Failed) {
+                    finishHistory();
                     noteActivity(action == Stopped ? @"Capture stopped" : @"Capture failed");
                     resetSuggestions();
                     captions = NO;
                     inputActivity[0] = inputActivity[1] = 0;
                     [island clearText];
-                    [island forgetRecent];
+
                     gc_hide();
                     historyChanged();
                 }
                 if (action == Partial || action == Final) {
-                    if (action == Final && !finishing && historyMode()!=1)
-                        [island commitLine:value microphone:useMicrophone() && (!bothInputs() || [event[1] unsignedIntegerValue]>=1000)];
                     value = captionPhrases(value);
                     // Feed the dashboard at recognition time even during caption review.
                     if (live && !finishing && recentInput([event[3] unsignedLongLongValue],gc_now())) {
@@ -1005,7 +1100,11 @@ static void offerCopy(NSString *text, NSString *reason) {
     [a addButtonWithTitle:@"Cancel"];
     [a addButtonWithTitle:@"Copy"];
     [NSApp activate];
-    if ([a runModal] == NSAlertSecondButtonReturn) {
+    if (!AXIsProcessTrusted()) [a addButtonWithTitle:@"Open Accessibility"];
+    NSModalResponse response=[a runModal];
+    if (response==NSAlertThirdButtonReturn)
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
+    if (response == NSAlertSecondButtonReturn) {
         [NSPasteboard.generalPasteboard prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
         [NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString];
     }

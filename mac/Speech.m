@@ -230,7 +230,10 @@ int smokeTest(NSString *path, NSUInteger language) {
     __block NSUInteger frames = 0, first = 0, updates = 0;
     __block NSTimeInterval start = 0, firstWall = 0;
     NSTimeInterval peakDelay = 0;
-    BOOL paired = [NSProcessInfo.processInfo.environment[@"GLANCE_TEST_PAIR"] boolValue];
+    NSString *otherPath=NSProcessInfo.processInfo.environment[@"GLANCE_TEST_SECOND_WAV"];
+    AVAudioFile *other=otherPath.length ? [[AVAudioFile alloc] initForReading:[NSURL fileURLWithPath:otherPath] error:nil] : nil;
+    if (otherPath.length && (!other || other.processingFormat.sampleRate!=16000 || other.processingFormat.channelCount!=1)) return 2;
+    BOOL paired = other || [NSProcessInfo.processInfo.environment[@"GLANCE_TEST_PAIR"] boolValue];
     NSMutableArray *left = paired ? NSMutableArray.array : nil;
     NSMutableArray *right = paired ? NSMutableArray.array : nil;
     Recognizer *r = [[Recognizer alloc] initWithLanguage:language output:^(BOOL done, NSUInteger lang, NSString *text) {
@@ -267,15 +270,23 @@ int smokeTest(NSString *path, NSUInteger language) {
             if (wait > 0) [NSThread sleepForTimeInterval:wait];
         }
         [r feed:buf.floatChannelData[0] count:buf.frameLength];
-        [second feed:buf.floatChannelData[0] count:buf.frameLength];
+        if (!other) [second feed:buf.floatChannelData[0] count:buf.frameLength];
+        else if ([other readIntoBuffer:buf error:nil] && buf.frameLength)
+            [second feed:buf.floatChannelData[0] count:buf.frameLength];
         if (realtime) peakDelay = MAX(peakDelay, NSProcessInfo.processInfo.systemUptime - due);
     }
+    while (other && [other readIntoBuffer:buf error:nil] && buf.frameLength)
+        [second feed:buf.floatChannelData[0] count:buf.frameLength];
     [r finish];
     [second finish];
     if (realtime) fprintf(stderr,"first_partial_wall_ms=%.1f peak_feed_overrun_ms=%.1f\n",
                           firstWall*1000, peakDelay*1000);
     if (timing || realtime) fprintf(stderr,"audio_ms=%lu first_partial_audio_ms=%lu partials=%lu\n",
                         frames/16, first/16, updates);
-    if (paired && (!second || ![left isEqual:right])) return 3;
+    if (other) {
+        if (!second || !right.count) return 3;
+        for (NSString *chunk in right) for (NSString *phrase in [captionPhrases(chunk) componentsSeparatedByString:@"\n"])
+            fprintf(stderr,"%s\t%s\n",speechCodes()[language].UTF8String,phrase.UTF8String);
+    } else if (paired && (!second || ![left isEqual:right])) return 3;
     return partial && final && !failed ? 0 : 1;
 }

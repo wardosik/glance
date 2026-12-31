@@ -89,7 +89,7 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         s.previewing = true
         Mac.preview(s.position, s.language, s.translate, true)
     } else if e.kind == 6 || e.kind == 7 {
-        Mac.export_text(transcript(s), e.kind == 7)
+        Mac.export_text(if s.dual_capture { export_lines(s, true) } else { transcript(s) }, e.kind == 7)
     } else if e.kind == 26 && s.listening && !s.stopping {
         let now = Mac.now()
         let words = if Mac.dual_input() { dictation(s, now, e.arg) } else { recent(s, now, e.arg) }
@@ -98,7 +98,8 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
             Mac.insert(light_cleanup(words, s.language == 0), "")
         } else { Mac.insert(words, cleanup_request(model, words)) }
     } else if e.kind == 28 && s.listening && !s.stopping {
-        let words = recent(s, Mac.now(), e.arg)
+        let now = Mac.now()
+        let words = if s.dual_capture { dictation(s, now, e.arg) } else { recent(s, now, e.arg) }
         if !words.is_empty() { Mac.export_text(words, false) }
     } else if e.kind == 27 && s.listening && !s.stopping {
         if expire(mut s, Mac.now(), e.arg) { display(mut s) }
@@ -137,6 +138,7 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         Mac.alert(payload())
     } else if e.kind == 16 {
         ready(mut s)
+        s.dual_capture = Mac.dual_input()
     } else if (e.kind == 17 || e.kind == 18 || e.kind == 21 || e.kind == 22) && s.listening && !s.stopping {
         let previous = s.held.id
         navigate(mut s, e.kind, e.arg == 1, Mac.now())

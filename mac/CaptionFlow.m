@@ -6,7 +6,7 @@
     NSColor *_ink;
     NSString *_text;
     CGFloat _width;
-    BOOL _rtl;
+    BOOL _rtl, _paintedOutline;
 }
 - (instancetype)initWithField:(NSTextField *)field {
     if (!(self = [super init])) return nil;
@@ -20,7 +20,8 @@
     _field.stringValue = @"";
 }
 - (BOOL)show:(NSString *)text width:(CGFloat)width rtl:(BOOL)rtl {
-    if (_width == width && _rtl == rtl && [_text isEqualToString:text]) return NO;
+    if (_paintedOutline == _outlined && _width == width && _rtl == rtl && [_text isEqualToString:text]) return NO;
+    _paintedOutline = _outlined;
     _width = width;
     _rtl = rtl;
     _text = [text copy];
@@ -33,6 +34,13 @@
     // Fit the tail, never shrink the chosen type. Search only on overflow.
     NSDictionary *attrs = @{NSFontAttributeName:_font, NSParagraphStyleAttributeName:style,
                             NSForegroundColorAttributeName:_ink};
+    if (_outlined) {
+        NSMutableDictionary *stroked=attrs.mutableCopy;
+        stroked[NSStrokeColorAttributeName]=NSColor.blackColor;
+        stroked[NSFontAttributeName]=[NSFont systemFontOfSize:_font.pointSize weight:NSFontWeightBold];
+        stroked[NSStrokeWidthAttributeName]=@(-3.5);
+        attrs=stroked;
+    }
     BOOL (^fits)(NSUInteger) = ^BOOL(NSUInteger start) {
         NSString *suffix = start ? [@"… " stringByAppendingString:[text substringFromIndex:start]] : text;
         self->_field.attributedStringValue = [[NSAttributedString alloc] initWithString:suffix attributes:attrs];

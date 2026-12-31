@@ -245,6 +245,8 @@ static void testToolbar(void) {
         controls.opacity.doubleValue = 0;
         [controls adjustOpacity:controls.opacity];
         NSCAssert(surface.tileAlpha==0 && captionOpacity()==0 && original.shadow && panel.alphaValue==1,@"Clear background with readable text");
+        NSCAssert([original.attributedStringValue attribute:NSStrokeWidthAttributeName atIndex:0 effectiveRange:nil],@"Black outline");
+        snap(surface,@"build/outline.png");
         setCaptionOpacity(oldAlpha);
     }
     updateHover(NSZeroPoint);
@@ -353,6 +355,9 @@ int main() {
         snap(controls.view,@"build/controls.png");
         [controls changeSize:nil];
         NSCAssert(!controls.compact && !controls.engine.hidden,@"Expose all controls");
+        LayoutChoice *notch=controls.placements.lastObject;
+        NSCAssert(controls.placements.count==4 && notch.location==4 && !notch.hidden &&
+            [controls.view hitTest:NSMakePoint(NSMidX(notch.frame),NSMidY(notch.frame))]==notch,@"Notch is an accessible placement");
         snap(controls.view,@"build/settings.png");
         captions = YES;
         events = NSMutableArray.array;
@@ -369,7 +374,7 @@ int main() {
         NSCAssert([controls.clipButton.title isEqual:@"Copied"], @"Copy feedback");
         snap(controls.view,@"build/stopped.png");
         [controls.feedbackTimer fire];
-        NSCAssert([controls.clipButton.title isEqual:@"Copy"], @"Restored copy label");
+        NSCAssert([controls.clipButton.title isEqual:@"Copy all"], @"Restored copy label");
         [controls act:controls.clear];
         [controls act:controls.clear];
         NSCAssert(events.count == 1 && [events[0][0] integerValue] == Clear, @"Confirmed clear");
@@ -390,6 +395,23 @@ int main() {
         NSCAssert(controls.proposedInput && !controls.pendingInput && controls.sourceMenu.selectedSegment==currentInput,@"Keep active source until explicit stop");
         [controls changeInput:controls.sourceMenu];
         NSCAssert(!controls.proposedInput && !controls.pendingInput,@"Cancel the switch by reselecting the active input");
+        NSPopUpButton *mirror=NSPopUpButton.new;
+        connectCleanupMenu(mirror);
+        NSCAssert(mirror.numberOfItems==controls.models.numberOfItems && [mirror.menu itemWithTag:3],@"Download available from workspace");
+        [mirror selectItemAtIndex:1]; [controls changeModel:mirror];
+        NSCAssert(gc_light(),@"Workspace and menu share cleanup settings");
+        [mirror selectItemAtIndex:0]; [controls changeModel:mirror];
+        [controls changeSize:nil];
+        snap(controls.view,@"build/quick.png");
+        [controls changeSize:nil];
+        NSCAssert(controls.duration.enabled && controls.shortcutButton.enabled && controls.recallLabel.enabled,@"Live recall controls");
+        captions=NO;
+        [controls act:notch];
+        NSCAssert(captions && [events.lastObject[0] integerValue]==Position && [events.lastObject[1] integerValue]==4,@"Select notch during capture");
+        NSInteger duration=controls.duration.indexOfSelectedItem;
+        [controls.duration selectItemAtIndex:2]; [controls changeRecall:controls.duration];
+        NSCAssert(recallSeconds()==120,@"Live recall changes immediately");
+        [controls.duration selectItemAtIndex:duration]; [controls changeRecall:controls.duration];
         NSCAssert(controls.previous.hidden && controls.next.hidden,@"No navigation arrows while live");
         NSCAssert(controls.history.enabled && !controls.clipButton.enabled,@"Freeze the first draft without exporting it");
         updateControls(YES,NO,NO,YES,YES,0,2,YES,3,YES);
@@ -428,6 +450,7 @@ int main() {
         live = YES;
         refreshDashboard();
         island.mode = @"System + mic";
+        island.dual = YES;
         [island updateText:@"We can ship the update on Friday." microphone:NO];
         [island updateText:@"I’ll send Maya the release notes." microphone:YES];
         gc_show(UTF8(@"We can ship the update on Friday."),UTF8(@""),0,false,10,gc_now(),false,0,false);
@@ -447,16 +470,10 @@ int main() {
         [island mouseDown:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:1 clickCount:1 pressure:1]];
         [compactPanel resignKeyWindow];
         NSCAssert(island.expanded,@"Background and focus changes leave dashboard open");
-        for (NSString *word in @[@"First draft",@"Morning review",@"We have a new build.",@"Can you check the audio?",@"The transcript looks good.",@"I’ll send the release notes."])
-            [island commitLine:word microphone:[word hasPrefix:@"I"] || [word hasPrefix:@"Can"]];
-        [island choose:(NSButton *)[island viewWithTag:4]];
-        NSCAssert(island.showingRecent && island.expanded,@"Recent opens inline");
-        snap(island,@"build/recent.png");
+        NSCAssert(NSHeight(compactPanel.frame)<=island.menuHeight,@"Keep the tab bar free");
         [island choose:(NSButton *)[island viewWithTag:1]];
         NSCAssert(island.expanded && captions,@"Captions toggle keeps dashboard pinned");
         [island choose:(NSButton *)[island viewWithTag:1]];
-        [island choose:(NSButton *)[island viewWithTag:4]];
-        NSCAssert(!island.showingRecent && island.expanded,@"Return to two lines");
         NSCAssert(NSMaxY(compactPanel.frame)==island.topEdge && !compactPanel.ignoresMouseEvents,@"Island pinned at top");
         [compactPanel cancelOperation:nil];
         NSCAssert(!island.expanded && compactPanel.ignoresMouseEvents && NSEqualRects(compactPanel.frame,island.collapsed),@"Escape immediately restores pass-through");
@@ -482,6 +499,12 @@ int main() {
         testFastSpeech();
         inputActivity[0] = inputActivity[1] = gc_now();
         testToolbar();
+        render(@"The design review is on Friday.",@"The notes are ready.",NO,4,YES);
+        if (island.hasCutout) {
+            NSCAssert(surface.ribbon && panel.ignoresMouseEvents && NSMinY(panel.frame)>=island.topEdge-island.menuHeight,@"Notch leaves tabs and pointer free");
+            snap(surface,@"build/ribbon.png");
+        }
+        hideCaptionWindow();
         [choice chooseSource:@"en"];
         choice.target = @"he";
         for (NSUInteger layout = 0; layout < 4; layout++) {

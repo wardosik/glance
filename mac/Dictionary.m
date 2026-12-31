@@ -142,8 +142,8 @@ static WordBook *book;
     _remove.frame=NSMakeRect(322,242,95,30);
     _heard = [[NSTextField alloc] initWithFrame:NSMakeRect(21,201,188,27)];
     _preferred = [[NSTextField alloc] initWithFrame:NSMakeRect(219,201,194,27)];
-    _heard.placeholderString=@"Heard as (optional)";
-    _preferred.placeholderString=@"Preferred spelling";
+    _heard.placeholderString=@"Heard as  ·  open ai";
+    _preferred.placeholderString=@"Preferred  ·  OpenAI";
     for (NSTextField *field in @[_heard,_preferred]) {
         field.automaticTextCompletionEnabled = NO;
         [field setAccessibilityLabel:field.placeholderString];
@@ -173,7 +173,7 @@ static WordBook *book;
     if (selected && rules[selected]) [_saved selectItemAtIndex:[_saved indexOfItemWithRepresentedObject:selected]];
     _remove.enabled = _saved.indexOfSelectedItem>0;
     [_suggestions removeAllItems];
-    [_suggestions addItemWithTitle:@"Heard in three or more lines this session"];
+    [_suggestions addItemWithTitle:learning ? @"Heard in three or more lines this session" : @"Suggestions are off"];
     for (NSString *word in suggestedWords()) [_suggestions addItemWithTitle:word];
     _learn.state=learning;
     _suggestions.enabled = learning && _suggestions.numberOfItems>1;
@@ -216,7 +216,7 @@ void showDictionary(void) {
     loadDictionary();
     if (!book) book=WordBook.new;
     [book refresh];
-    book.note.stringValue=loaded ? @"Saved terms stay in this Mac’s Keychain until removed. Suggestions stay in memory until Stop. Rolling mode skips suggestions. Review each correction before saving." : @"Unlock your Keychain to edit saved terms.";
+    book.note.stringValue=loaded ? @"Enter a spelling on the right. Add what you hear on the left if needed. Saved words stay in Keychain. Suggestions clear on Stop and are off in Rolling mode." : @"Unlock your Keychain to edit saved terms.";
     [NSApp activate];
     [book showWindow:nil];
 }

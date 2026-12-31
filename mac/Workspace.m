@@ -98,7 +98,8 @@ static NSColor *shade(unsigned rgb) {
 @property NSView *cards;
 @property NSScrollView *logView;
 @property NSURLSessionDataTask *job;
-@property NSButton *correct;
+@property NSButton *correct,*autoTXT;
+@property NSPopUpButton *cleanup;
 @property NSInteger generation;
 @property BOOL rebuilding, follow;
 @end
@@ -132,11 +133,12 @@ static Workspace *workspace;
 }
 - (instancetype)init {
     NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,908,638)
-        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable
+        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     if (!(self=[super initWithWindow:w])) return nil;
     w.delegate = self;
-    w.title = @"Glance";
+    w.title = @"Glance  ·  Workspace";
+    w.contentMinSize=NSMakeSize(840,566);
     w.releasedWhenClosed = NO;
     w.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     w.backgroundColor = shade(0x121217);
@@ -167,7 +169,7 @@ static Workspace *workspace;
     _tabs.selectedSegmentBezelColor = shade(0x615695);
     [w.contentView addSubview:_tabs];
     _all = [NSButton checkboxWithTitle:@"All topics" target:self action:@selector(changeTab)];
-    _all.frame = NSMakeRect(527,585,116,23);
+    _all.frame = NSMakeRect(511,585,84,23);
     _all.hidden = YES;
     [w.contentView addSubview:_all];
     _latest = [self button:@"↓  Latest" x:656 y:582 width:96 action:@selector(goLatest)];
@@ -180,7 +182,7 @@ static Workspace *workspace;
     NSButton *terms = [self button:@"Dictionary" x:144 y:582 width:110 action:@selector(openTerms)];
     terms.toolTip = @"Personal spellings and repeated words";
     _tabs.toolTip = @"New sessions, bookmarks, three minutes of silence, topic changes and 15-minute sections create chapters.";
-    NSScrollView *left = [[NSScrollView alloc] initWithFrame:NSMakeRect(10,68,250,377)];
+    NSScrollView *left = [[NSScrollView alloc] initWithFrame:NSMakeRect(10,178,250,267)];
     _list = [NSTableView new];
     [_list addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"Chapter"]];
     _list.tableColumns.firstObject.width = 245;
@@ -195,6 +197,15 @@ static Workspace *workspace;
     left.hasVerticalScroller = YES;
     left.drawsBackground = NO;
     [w.contentView addSubview:left];
+    [self label:@"CLEANUP MODEL" at:NSMakeRect(20,151,218,16) size:11];
+    _cleanup=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(15,113,240,32)];
+    _cleanup.font=[NSFont systemFontOfSize:12];
+    [_cleanup setAccessibilityLabel:@"Cleanup model"];
+    _cleanup.toolTip=@"Light formats inserted speech locally. Choose a model for Ollama questions.";
+    connectCleanupMenu(_cleanup);
+    [w.contentView addSubview:_cleanup];
+    _autoTXT=[self button:@"Auto-save TXT…" x:15 y:75 width:240 action:@selector(chooseFolder)];
+    [self updateFolder];
     [self button:@"Activity" x:14 y:21 width:95 action:@selector(activity)];
     [self button:@"Delete history…" x:114 y:21 width:142 action:@selector(erase)];
     _logView = [NSTextView scrollableTextView];
@@ -220,9 +231,64 @@ static Workspace *workspace;
     _shortcut = [self button:@"Run shortcut…" x:762 y:56 width:126 action:@selector(runShortcut)];
     _status = [self label:@"" at:NSMakeRect(294,17,592,23) size:11];
     _status.textColor = shade(0x82d5bd);
+    for (NSView *v in w.contentView.subviews) {
+        NSAutoresizingMaskOptions mask=NSViewNotSizable;
+        if (v==side || v==left || v==_logView || v==_cards) mask|=NSViewHeightSizable;
+        else if (NSMinY(v.frame)>400) mask|=NSViewMinYMargin;
+        if (v==_logView || v==_cards || v==_heading || v==_metadata || v==_status || v==_prompt)
+            mask|=NSViewWidthSizable;
+        else if (NSMinX(v.frame)>550) mask|=NSViewMinXMargin;
+        v.autoresizingMask=mask;
+    }
+    _body.textContainer.widthTracksTextView=YES;
+    _body.autoresizingMask=NSViewWidthSizable;
+    [w setFrameAutosaveName:@"GlanceWorkspace"];
     _follow = YES;
     return self;
 }
+- (void)updateFolder {
+    NSString *folder=textFolder();
+    _autoTXT.title=folder.length ? @"Auto TXT on  ·  Manage…" : @"Auto-save TXT…";
+    _autoTXT.toolTip=folder ?: @"Save future finalized lines to a folder you choose";
+}
+- (void)chooseFolder {
+    NSString *folder=textFolder();
+    if (historyMode()!=0) {
+        _status.stringValue=@"Choose Session history before enabling plain text files.";
+        return;
+    }
+    if (folder.length) {
+        NSAlert *a=NSAlert.new;
+        a.messageText=@"Automatic TXT saving is on";
+        a.informativeText=[folder stringByAppendingString:@"\nFiles are plain text. Turning this off leaves existing files in place."];
+        [a addButtonWithTitle:@"Show folder"]; [a addButtonWithTitle:@"Turn off"]; [a addButtonWithTitle:@"Cancel"];
+        [a beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) {
+            if (r==NSAlertFirstButtonReturn) [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:folder]];
+            if (r==NSAlertSecondButtonReturn) { setTextFolder(nil); [self reload]; }
+        }];
+        return;
+    }
+    NSOpenPanel *choose=NSOpenPanel.openPanel;
+    choose.canChooseDirectories=YES; choose.canChooseFiles=NO; choose.canCreateDirectories=YES;
+    choose.prompt=@"Enable auto-save";
+    choose.message=@"New finalized lines, times and sources will be saved as plain text. Each session gets a new file. Files remain until you delete them. A synced folder can upload them.";
+    [choose beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) {
+        if (r==NSModalResponseOK && choose.URL.isFileURL && historyMode()==0) {
+            setTextFolder(choose.URL.path); [self reload];
+        }
+    }];
+}
+- (void)layoutPoints {
+    CGFloat y=NSHeight(_cards.bounds);
+    CGFloat maximum=floor((y-27)/4);
+    for (PointCard *card in _cards.subviews) {
+        CGFloat h=MIN(maximum,card.words.length<68 ? 70 : 85);
+        y-=h;
+        card.frame=NSMakeRect(0,y,NSWidth(_cards.bounds),h);
+        y-=9;
+    }
+}
+- (void)windowDidResize:(NSNotification *)note { [self layoutPoints]; }
 - (void)activity {
     NSAlert *a = NSAlert.new;
     a.messageText = @"Privacy activity";
@@ -424,7 +490,7 @@ static Workspace *workspace;
     [self appendLine:row to:_body.textStorage ranges:_ranges];
     if (follow) [_body scrollRangeToVisible:[_ranges.lastObject rangeValue]];
     NSDictionary *first = self.timeline ? [_groups.lastObject firstObject] : latest.firstObject;
-    _metadata.stringValue = [NSString stringWithFormat:@"%@   –   %@      ·      %lu lines      ·      Select text to share an excerpt",
+    _metadata.stringValue = [NSString stringWithFormat:@"%@   –   %@      ·      %lu lines      ·      Select text to correct or share",
         clockLabel(first[@"t"]),clockLabel(row[@"t"]),(unsigned long)_ranges.count];
 }
 - (void)renderChapter {
@@ -453,10 +519,10 @@ static Workspace *workspace;
     }
     if (!rows.count) {
         _heading.stringValue = _rows.count ? @"No matching speech" : @"Your conversations";
-        _metadata.stringValue = _rows.count ? @"Try a different time range, input or keyword." : @"On this Mac   ·   No audio files";
+        _metadata.stringValue = _rows.count ? @"Try a different time range, input or keyword." : historyNotice();
         _body.string = _rows.count ? @"Search by a word or a time like 14:30." : historyMode()==1 ?
             @"Rolling mode keeps recent words available for insertion only. Choose Session or Encrypted history before listening to see topics here." :
-            @"Start listening with ⌥⌘G. Topics appear here as phrases finish.\n\nChoose System + microphone to see both sides of a call. The transcript labels each input separately.";
+            @"Start listening with ⌥⌘G. Topics appear here as phrases finish.\n\nChoose Both to see both sides of a call. The transcript labels each input separately.";
         _body.font = [NSFont systemFontOfSize:14];
         _body.textColor = NSColor.secondaryLabelColor;
         _ranges = nil;
@@ -465,7 +531,7 @@ static Workspace *workspace;
     _heading.stringValue = self.timeline ? @"All conversations" : topicTitle(rows);
     _metadata.stringValue = [NSString stringWithFormat:@"%@   –   %@      ·      %lu %@      ·      %@",clockLabel(rows.firstObject[@"t"]),
         clockLabel(rows.lastObject[@"t"]),(unsigned long)rows.count,rows.count==1 ? @"line" : @"lines",
-        _cards.hidden ? @"Select text to share an excerpt" : @"Select a point to see the exact words"];
+        _cards.hidden ? @"Select text to correct or share" : @"Select a point for its transcript"];
     NSMutableAttributedString *result = NSMutableAttributedString.new;
     NSMutableArray *ranges = NSMutableArray.array;
     NSUInteger match = NSNotFound;
@@ -492,12 +558,9 @@ static Workspace *workspace;
         if (points.count==4) [points removeLastObject];
         [points insertObject:@(match) atIndex:0];
     }
-    CGFloat top = NSHeight(_cards.bounds);
     for (NSNumber *n in points) {
         NSDictionary *row = rows[n.unsignedIntegerValue];
-        CGFloat height = [row[@"text"] length]<68 ? 70 : 85;
-        top -= height;
-        PointCard *card = [[PointCard alloc] initWithFrame:NSMakeRect(0,top,590,height)];
+        PointCard *card = [[PointCard alloc] initWithFrame:NSZeroRect];
         card.kind = pointType(row[@"text"]);
         card.words = row[@"text"];
         card.stamp = clockLabel(row[@"t"]);
@@ -509,8 +572,8 @@ static Workspace *workspace;
         card.toolTip = card.words;
         [card setAccessibilityLabel:[NSString stringWithFormat:@"%@  %@  %@",card.kind,card.stamp,card.words]];
         [_cards addSubview:card];
-        top -= 9;
     }
+    [self layoutPoints];
 }
 - (NSString *)context {
     NSRange selected = _body.selectedRange;
@@ -574,7 +637,7 @@ static Workspace *workspace;
 }
 - (void)askLocal {
     NSString *model = selectedModel();
-    if (!model.length) { _status.stringValue = @"Choose an installed Ollama model in Glance → Cleanup model first."; return; }
+    if (!model.length) { _status.stringValue = @"Choose a local model in the sidebar to ask a question."; [_cleanup performClick:nil]; return; }
     NSString *context = [self context];
     if (context.length>12000) { _status.stringValue = @"Select a shorter section (up to 12,000 characters) to ask about."; return; }
     NSAlert *alert = NSAlert.new;
@@ -610,6 +673,7 @@ static Workspace *workspace;
     _job = task;
 }
 - (void)reload {
+    [self updateFolder];
     NSInteger token = ++_generation;
     if (!_rows) _status.stringValue = @"Reading local history…";
     loadHistory(^(NSArray *rows,NSString *warning) {
@@ -623,7 +687,7 @@ static Workspace *workspace;
 - (void)erase {
     NSAlert *a = NSAlert.new;
     a.messageText = @"Delete all workspace history?";
-    a.informativeText = @"Removes saved chapters and session entries. The live transcript and any copies or exports are separate. Stop listening to prevent new entries.";
+    a.informativeText = @"Removes chapters and session entries. The live transcript, TXT files and other copies remain. Stop listening to prevent new entries.";
     [a addButtonWithTitle:@"Cancel"];
     [a addButtonWithTitle:@"Delete history"];
     if ([a runModal]!=NSAlertSecondButtonReturn) return;
@@ -644,6 +708,7 @@ static Workspace *workspace;
 
 void showWorkspace(void) {
     if (!workspace) workspace = Workspace.new;
+    if (workspace.window.miniaturized) [workspace.window deminiaturize:nil];
     if (!workspace.window.visible) { workspace.tabs.selectedSegment=0; workspace.follow=YES; }
     [NSApp activate];
     [workspace showWindow:nil];

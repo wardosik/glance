@@ -33,6 +33,7 @@ priv struct Session {
     last_speech: u64 = 0
     held: Line = Line {}
     mic_draft: Line = Line {}
+    dual_capture: bool = false
     listening: bool = false
     starting: bool = false
     reviewing: bool = false
@@ -169,16 +170,23 @@ priv fn translated(mut s: Session, id: u64, result: str, now: u64) -> u64 {
     0
 }
 
-priv fn transcript(s: Session) -> str {
+priv fn export_lines(s: Session, labels: bool) -> str {
     let rows: Vec<str> = []
     for i in 0..s.committed {
-        rows.push(s.lines[i].text.clone())
+        if labels {
+            let source = if s.lines[i].microphone { "[Mic]" } else { "[Mac]" }
+            rows.push(std.text.join([source, s.lines[i].text.clone()], " "))
+        } else { rows.push(s.lines[i].text.clone()) }
         if s.lines[i].shown == s.lines[i].text && !s.lines[i].translation.is_empty() {
             rows.push(s.lines[i].translation.clone())
         }
         rows.push("")
     }
     std.text.join(rows, "\n")
+}
+
+priv fn transcript(s: Session) -> str {
+    export_lines(s, false)
 }
 
 priv fn reset(mut s: Session) {

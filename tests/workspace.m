@@ -2,11 +2,24 @@
 #import "Dictionary.m"
 #import "../mac/Workspace.m"
 NSString *selectedModel(void) { return nil; }
+void connectCleanupMenu(NSPopUpButton *menu) { [menu addItemWithTitle:@"Light · No model"]; }
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [NSApp finishLaunching];
+        NSString *temp=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        NSFileManager *files=NSFileManager.defaultManager;
+        NSCAssert([files createDirectoryAtPath:temp withIntermediateDirectories:NO attributes:nil error:nil],@"Temporary folder");
+        textDirectory=temp; mode=1;
+        NSCAssert(appendTXT(@"Private",YES,5) && textFD==-1,@"Rolling mode skips plain text");
+        mode=0;
+        NSCAssert(appendTXT(@"First",YES,6) && appendTXT(@"Second",NO,7),@"Write both inputs");
+        closeTXT(); textDirectory=nil;
+        NSString *path=[temp stringByAppendingPathComponent:[files contentsOfDirectoryAtPath:temp error:nil].firstObject];
+        NSString *txt=[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+        NSCAssert([txt containsString:@"MIC  First\n"] && [txt hasSuffix:@"MAC  Second\n"] && [files attributesOfItemAtPath:path error:nil].filePosixPermissions==0600,@"Private timestamped lines");
+        [files removeItemAtPath:temp error:nil];
         compileRules(@{@"pablo sanchez":@"Pablo Sánchez", @"pablo":@"Pablo", @"acme":@"ACME"});
         NSCAssert([applyTerms(@"pablo sanchez at Acme, not AcmeLabs.") isEqual:@"Pablo Sánchez at ACME, not AcmeLabs."],@"Longest exact term wins");
         compileRules(@{});
@@ -71,6 +84,13 @@ int main(void) {
         NSCAssert([test.heading.stringValue isEqual:@"Release checklist"],@"Short topic title");
         NSCAssert(topicBoundary(@"Moving on to launch dates.",40) && !topicBoundary(@"Maybe",18),@"Topic cues");
         NSCAssert([pointType(@"We agreed to ship.") isEqual:@"Decision"],@"Decision marker");
+        for (NSValue *size in @[[NSValue valueWithSize:NSMakeSize(1180,780)],[NSValue valueWithSize:NSMakeSize(840,566)]]) {
+            [test.window setContentSize:size.sizeValue];
+            [test layoutPoints];
+            NSCAssert(NSWidth(test.logView.frame)==size.sizeValue.width-318 && NSHeight(test.logView.frame)==size.sizeValue.height-268,@"Responsive transcript");
+            for (NSView *card in test.cards.subviews) NSCAssert(NSContainsRect(test.cards.bounds,card.frame),@"Cards fit at every size");
+        }
+        [test.window setContentSize:NSMakeSize(908,638)];
         [test jumpToPoint:(NSButton *)test.cards.subviews[1]];
         NSCAssert(test.tabs.selectedSegment==1 && !test.logView.hidden && test.ranges.count==4,@"Reveal transcript");
         test.all.state = NSControlStateValueOn;

@@ -20,7 +20,8 @@ static NSURLSessionDataTask *request(NSString *route, NSData *data, void (^done)
     config.URLCredentialStorage = nil;
     config.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     config.connectionProxyDictionary = @{};
-    config.timeoutIntervalForResource = data ? 30 : 3;
+    config.timeoutIntervalForResource = [route isEqual:@"pull"] ? 1200 : data ? 30 : 3;
+    if ([route isEqual:@"pull"]) config.timeoutIntervalForRequest=1200;
     NSURLSession *client = [NSURLSession sessionWithConfiguration:config delegate:LocalOnly.new delegateQueue:nil];
     NSString *url = [@"http://127.0.0.1:11434/api/" stringByAppendingString:route];
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
@@ -62,5 +63,40 @@ NSURLSessionDataTask *cleanSpeech(NSData *data, void (^done)(NSString *)) {
         if (![result isKindOfClass:NSString.class] || ![json[@"done"] isEqual:@YES] ||
             [json[@"done_reason"] isEqual:@"length"]) { done(nil); return; }
         done([result stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]);
+    });
+}
+
+// Explicit download only. The registry receives the model name, never dictation.
+static void pullSmallModel(int retries, void (^done)(NSString *)) {
+    listModels(^(NSArray *names) {
+        if (!names) {
+            if (retries<=0) { done(@"Start Ollama on this Mac and try again."); return; }
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                pullSmallModel(retries-1,done);
+            });
+            return;
+        }
+        if ([names containsObject:@"qwen2.5:0.5b"]) { done(nil); return; }
+        NSData *body=[NSJSONSerialization dataWithJSONObject:@{@"model":@"qwen2.5:0.5b",@"stream":@NO} options:0 error:nil];
+        request(@"pull",body,^(NSDictionary *reply) {
+            done([reply[@"status"] isEqual:@"success"] ? nil : @"Download failed. Check your connection and free disk space, then try again.");
+        });
+    });
+}
+void installSmallModel(void (^done)(NSString *)) {
+    listModels(^(NSArray *names) {
+        if (names) { pullSmallModel(0,done); return; }
+        NSURL *app=[NSURL fileURLWithPath:@"/Applications/Ollama.app"];
+        if (![NSFileManager.defaultManager fileExistsAtPath:app.path]) {
+            done(@"Install Ollama from ollama.com/download/mac, then try again."); return;
+        }
+        NSWorkspaceOpenConfiguration *config=NSWorkspaceOpenConfiguration.configuration;
+        config.activates=NO;
+        [NSWorkspace.sharedWorkspace openApplicationAtURL:app configuration:config completionHandler:^(NSRunningApplication *app,NSError *error) {
+            dispatch_async(dispatch_get_main_queue(),^{
+                if (error) done(@"Couldn’t open Ollama. Start it and try again.");
+                else pullSmallModel(16,done);
+            });
+        }];
     });
 }

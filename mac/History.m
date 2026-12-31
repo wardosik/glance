@@ -2,6 +2,8 @@
 #import "History.h"
 #import <Security/Security.h>
 #import <sqlite3.h>
+#import <fcntl.h>
+#import <unistd.h>
 
 static dispatch_queue_t storage(void) {
     static dispatch_queue_t q;
@@ -38,7 +40,58 @@ NSInteger historyMode(void) {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     return [d objectForKey:@"HistoryMode"] ? [d integerForKey:@"HistoryMode"] : [d boolForKey:@"RollingHistory"];
 }
+// Only the serial storage queue owns the current file. No transcript text
+// enters logs or preferences. A new opt-in or session always gets a new file.
+static int textFD = -1;
+static NSString *textDirectory;
+static NSUInteger micCount, macCount;
+static void closeTXT(void) {
+    if (textFD >= 0) close(textFD);
+    textFD = -1;
+}
+NSString *textFolder(void) {
+    return historyMode()==0 ? [NSUserDefaults.standardUserDefaults stringForKey:@"AutoTXTFolder"] : nil;
+}
+void setTextFolder(NSString *directory) {
+    if (directory) [NSUserDefaults.standardUserDefaults setObject:directory forKey:@"AutoTXTFolder"];
+    else [NSUserDefaults.standardUserDefaults removeObjectForKey:@"AutoTXTFolder"];
+    dispatch_sync(storage(),^{ closeTXT(); textDirectory = directory.copy; });
+    noteActivity(directory ? @"Automatic TXT enabled for new lines" : @"Automatic TXT disabled");
+}
+static BOOL appendTXT(NSString *words, BOOL mic, double t) {
+    if (!textDirectory.length || mode!=0) return YES;
+    static NSDateFormatter *formatter;
+    if (!formatter) {
+        formatter = NSDateFormatter.new;
+        formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        formatter.dateFormat = @"yyyy-MM-dd HH.mm.ss";
+    }
+    NSString *stamp = [formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:t]];
+    if (textFD<0) {
+        NSString *name = [NSString stringWithFormat:@"Glance %@ %@.txt",stamp,[NSUUID.UUID.UUIDString substringToIndex:6]];
+        NSString *path = [textDirectory stringByAppendingPathComponent:name];
+        textFD = open(path.fileSystemRepresentation,O_WRONLY|O_APPEND|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+        if (textFD<0) return NO;
+    }
+    NSString *time = [[stamp substringFromIndex:11] stringByReplacingOccurrencesOfString:@"." withString:@":"];
+    NSData *bytes = [[NSString stringWithFormat:@"[%@] %@  %@\n",time,mic ? @"MIC" : @"MAC",words] dataUsingEncoding:NSUTF8StringEncoding];
+    size_t offset=0;
+    while (offset<bytes.length) {
+        ssize_t n = write(textFD,(const char *)bytes.bytes+offset,bytes.length-offset);
+        if (n<0 && errno==EINTR) continue;
+        if (n<=0) return NO;
+        offset+=n;
+    }
+    return YES;
+}
+void finishHistory(void) {
+    dispatch_async(storage(),^{
+        closeTXT();
+        noteActivity([NSString stringWithFormat:@"Final lines · Mic %lu · Mac %lu",(unsigned long)micCount,(unsigned long)macCount]);
+    });
+}
 NSString *historyNotice(void) {
+    if (textFolder().length) return @"Auto TXT on   ·   Plain text   ·   No audio";
     return @[@"Session only   ·   No audio files", @"Rolling text   ·   Clears on stop",
              @"Encrypted text   ·   Last 24 hours   ·   No audio files"][MIN(2,MAX(0,historyMode()))];
 }
@@ -54,6 +107,7 @@ static BOOL openStore(BOOL create) {
     if (create && ![fm createDirectoryAtPath:dir withIntermediateDirectories:YES
                                  attributes:@{NSFilePosixPermissions:@0700} error:nil]) return NO;
     NSString *path = [dir stringByAppendingPathComponent:@"captions.sqlite"];
+    if (!create && ![fm fileExistsAtPath:path]) return NO;
     int flags = SQLITE_OPEN_READWRITE | (create ? SQLITE_OPEN_CREATE : 0);
     if (sqlite3_open_v2(path.fileSystemRepresentation,&database,flags,NULL)==SQLITE_OK &&
         sqlite3_exec(database,"PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS entries (t REAL, sealed BLOB NOT NULL); CREATE INDEX IF NOT EXISTS by_time ON entries(t);",NULL,NULL,NULL)==SQLITE_OK) {
@@ -165,8 +219,11 @@ void maintainHistory(void) {
 }
 void beginHistory(void) {
     NSInteger selected = historyMode();
+    NSString *destination=textFolder();
     noteActivity([NSString stringWithFormat:@"Started · %@ · %@",inputName(),historyNotice()]);
     dispatch_async(storage(),^{
+        closeTXT(); textDirectory=destination;
+        micCount=macCount=0;
         mode = selected;
         session = selected==0 ? NSMutableArray.array : nil;
         failed = NO;
@@ -187,7 +244,22 @@ void forgetSession(void) {
 }
 
 static NSDictionary *appendWords(NSString *words, BOOL mic, double t) {
+    if (mic) micCount++; else macCount++;
     if (mode==1 || failed) return nil;
+    if (!appendTXT(words,mic,t)) {
+        closeTXT();
+        NSString *bad=textDirectory;
+        textDirectory=nil;
+        dispatch_async(dispatch_get_main_queue(),^{
+            if (![bad isEqual:textFolder()]) return;
+            setTextFolder(nil);
+            historyChanged();
+            NSAlert *a=NSAlert.new;
+            a.messageText=@"Automatic TXT saving stopped";
+            a.informativeText=@"Glance couldn’t write to the selected folder. The session is still in memory. Use Save TXT before quitting.";
+            [a runModal];
+        });
+    }
     if (!chapter || t-lastEntry >= 180 || t<lastEntry) chapter = t;
     lastEntry = t;
     NSDictionary *row = @{@"t":@(t),@"chapter":@(chapter),@"mic":@(mic),@"text":words};
@@ -244,4 +316,4 @@ void eraseHistory(void (^done)(BOOL)) {
         dispatch_async(dispatch_get_main_queue(),^{ done(ok); });
     });
 }
-void flushHistory(void) { dispatch_sync(storage(),^{}); }
+void flushHistory(void) { dispatch_sync(storage(),^{ closeTXT(); }); }

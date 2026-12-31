@@ -15,3 +15,6 @@ void flushHistory(void);
 void historyChanged(void);
 void historyAppended(NSDictionary *row);
 void reviseWords(NSDictionary *original, NSString *words, void (^done)(BOOL));
+NSString *textFolder(void);
+void setTextFolder(NSString *directory);
+void finishHistory(void);

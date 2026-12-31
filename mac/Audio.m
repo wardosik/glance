@@ -1,4 +1,5 @@
 #import "Glance.h"
+#import "History.h"
 #import <CoreAudio/CoreAudio.h>
 #import <CoreAudio/AudioHardware.h>
 #import <CoreAudio/CATapDescription.h>
@@ -9,7 +10,7 @@
 // decodes or allocates buffers. System sound is never sent to a file.
 enum { Capacity = 131072, Chunk = 4096 };
 typedef struct {
-    _Atomic uint64_t write, read;
+    _Atomic uint64_t write, read, dropped;
     unsigned wakeFrames;
     float samples[Capacity];
 } Ring;
@@ -39,7 +40,10 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
     if (!b.mData || b.mNumberChannels != 1) return;
     uint64_t start = atomic_load(&r->write);
     unsigned n = b.mDataByteSize/sizeof(float);
-    if (n > Capacity - (start - atomic_load(&r->read))) return;
+    if (n > Capacity - (start - atomic_load(&r->read))) {
+        atomic_fetch_add(&r->dropped,n);
+        return;
+    }
     unsigned pos = start % Capacity;
     unsigned first = MIN(n,Capacity-pos);
     memcpy(r->samples+pos,b.mData,first*sizeof(float));
@@ -77,7 +81,10 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
             }
             if (output.frameLength) {
                 const float *pcm = output.floatChannelData[0];
-                if (hasAudioSignal(pcm,output.frameLength)) lastSignal = gc_now();
+                if (hasAudioSignal(pcm,output.frameLength)) {
+                    if (!lastSignal) noteActivity(parent || (!secondary && useMicrophone()) ? @"Mic · First signal" : @"Mac · First signal");
+                    lastSignal = gc_now();
+                }
                 [decoder feed:pcm count:output.frameLength];
             }
         }
@@ -232,6 +239,8 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
 
 - (void)finishChannel {
     [self drain];
+    uint64_t dropped=atomic_load(&ring.dropped);
+    if (dropped) noteActivity([NSString stringWithFormat:@"%@ · %llu input frames dropped",parent || (!secondary && useMicrophone()) ? @"Mic" : @"Mac",dropped]);
     [decoder finish];
     decoder = nil;
 }

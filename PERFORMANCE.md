@@ -1,5 +1,9 @@
 # Glance workspace measurements
 
+## Channel checks in 0.10.0
+
+The smoke test interleaves two different English WAV fixtures through separate decoders with shared weights. Each final transcript matched its own single-input run byte for byte. This checks decoder isolation. It cannot measure microphone leakage from speakers, live latency or real meeting accuracy. Workspace → Activity reports the first signal per input, dropped audio frames on overflow and finalized line counts when stopped. No continuous CPU or memory sampler runs in Glance.
+
 ## Dashboard and streaming 0.9.0
 
 On an M4 Pro I ran three single-input English fixtures once per configuration, with 20 ms blocks paced at playback speed. Adaptive uses the one-thread setting for single input. Fast uses three threads. No microphone, UI rendering, translation or LLM was involved. The first draft is the first nonempty callback after playback starts with the model loaded. It includes any leading silence and says little about the delay of subsequent words.
