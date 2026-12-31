@@ -130,11 +130,10 @@ static NSBezierPath *notchPath(NSRect bounds) {
 @end
 
 @implementation RestingNotch {
-    NSTrackingArea *_tracking;
     NSArray<NSButton *> *_buttons;
     NSTextField *_recent, *_incoming;
     NSString *_last;
-    BOOL _lastMic, _pinned;
+    BOOL _lastMic;
     NSTimer *_expiry;
 }
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -261,40 +260,38 @@ static NSBezierPath *notchPath(NSRect bounds) {
     _incoming.attributedStringValue = line;
 }
 - (void)choose:(NSButton *)button { if (_action) _action(button.tag); }
-- (void)updateTrackingAreas {
-    [super updateTrackingAreas];
-    if (_tracking) [self removeTrackingArea:_tracking];
-    _tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited |
-        NSTrackingActiveAlways | NSTrackingInVisibleRect owner:self userInfo:nil];
-    [self addTrackingArea:_tracking];
-}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
-- (void)mouseDown:(NSEvent *)event {
-    _pinned = !_pinned;
-    [self expand:_pinned animated:YES];
-}
-- (void)mouseEntered:(NSEvent *)event { if (!_expanded) [self expand:YES animated:YES]; }
-- (void)mouseExited:(NSEvent *)event {
-    if (_expanded && !_pinned && !NSPointInRect(NSEvent.mouseLocation,self.window.frame)) [self expand:NO animated:YES];
-}
+- (void)mouseDown:(NSEvent *)event { [self expand:NO animated:NO]; }
 - (void)expand:(BOOL)open animated:(BOOL)animated {
-    if (!open) _pinned = NO;
     _expanded = open;
-    NSRect target = _collapsed;
+    NSWindow *window = self.window;
+    window.ignoresMouseEvents = !open;
+    [self.layer removeAnimationForKey:@"dashboard"];
+    NSRect frame = _collapsed;
     if (open) {
-        target.size = NSMakeSize(MAX(460,self.cameraWidth+310),NSHeight(_collapsed)+94);
-        target.origin = NSMakePoint(round(NSMidX(_collapsed)-NSWidth(target)/2),NSMaxY(_collapsed)-NSHeight(target));
-    }
-    if (!animated || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
-        [self.window setFrame:target display:YES];
+        frame.size = NSMakeSize(MAX(460,self.cameraWidth+310),self.menuHeight+94);
+        frame.origin = NSMakePoint(round(NSMidX(_collapsed)-NSWidth(frame)/2),_topEdge-NSHeight(frame));
     } else {
-        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
-            ctx.duration = open ? .26 : .18;
-            ctx.timingFunction = [CAMediaTimingFunction functionWithControlPoints:.2 :1 :.3 :1];
-            [[self.window animator] setFrame:target display:YES];
-        }];
+        // Release the full hit area immediately, even during a rapid open/close.
+        if (window.keyWindow || (!_listening && !_busy)) [window orderOut:nil];
     }
+    [window setFrame:frame display:NO];
     self.needsLayout = self.needsDisplay = YES;
+    [self layoutSubtreeIfNeeded];
+    if (!open) {
+        if ((_listening || _busy) && !window.visible) [window orderFrontRegardless];
+        return;
+    }
+    [window orderFrontRegardless];
+    if (animated && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        // Animate content only so no stale window animation can re-cover the tabs.
+        CABasicAnimation *slide = [CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
+        slide.fromValue = @12;
+        slide.toValue = @0;
+        slide.duration = .16;
+        slide.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        [self.layer addAnimation:slide forKey:@"dashboard"];
+    }
 }
 - (void)layout {
     [super layout];
@@ -312,16 +309,8 @@ static NSBezierPath *notchPath(NSRect bounds) {
     }
 }
 - (void)drawRect:(NSRect)dirty {
-    [super drawRect:dirty];
-    NSRect r = self.bounds;
-    CGFloat mid = NSMaxY(r)-self.menuHeight/2;
-    if ((NSWidth(r)-self.cameraWidth)/2 - shoulder - 24 < 108) {
-        [(_listening ? NSColor.systemMintColor : NSColor.lightGrayColor) setFill];
-        int heights[] = {5,10,16,8,4};
-        for (int i=0;i<5;i++)
-            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(shoulder+12+i*4,mid-heights[i]*.5,2,heights[i]) xRadius:1 yRadius:1] fill];
-        [(_listening ? NSColor.systemOrangeColor : NSColor.secondaryLabelColor) setFill];
-        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMaxX(r)-shoulder-24,mid-4,8,8)] fill];
-    }
+    if (_expanded) { [super drawRect:dirty]; return; }
+    [(_busy ? NSColor.systemOrangeColor : [NSColor colorWithSRGBRed:.32 green:.91 blue:.75 alpha:1]) setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:1 yRadius:1] fill];
 }
 @end

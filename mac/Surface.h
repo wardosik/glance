@@ -9,10 +9,10 @@ static const CGFloat shoulder = 12;
 @property(copy) NSString *mode, *languages;
 @end
 
-// The dashboard owns the camera wings independently of caption placement. It is
-// revealed by pointer tracking, without a repeating timer.
+// A passive listening indicator. Only explicit controls reveal the dashboard.
 @interface RestingNotch : CaptionSurface
 @property NSRect collapsed;
+@property CGFloat topEdge;
 @property BOOL expanded, listening, busy, captions;
 - (void)updateText:(NSString *)words microphone:(BOOL)mic;
 - (void)refresh;

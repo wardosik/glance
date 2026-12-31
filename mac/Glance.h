@@ -57,5 +57,6 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
                     NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count, ReviewState review);
 BOOL captionsEnabled(void);
 void refreshDashboard(void);
+void toggleDashboard(void);
 void toggleCaptions(void);
 void syncCaptions(void);

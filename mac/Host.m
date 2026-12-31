@@ -131,24 +131,44 @@ static void resetStreams(void) {
     [translationStream reset];
 }
 
+// Only a deliberately opened dashboard may take keyboard focus. The indicator
+// never receives clicks, scrolls or focus, even when recording starts.
+@interface DashboardPanel : CaptionPanel
+@end
+@implementation DashboardPanel
+- (BOOL)canBecomeKeyWindow { return island.expanded; }
+- (void)cancelOperation:(id)sender { [island expand:NO animated:NO]; }
+- (void)resignKeyWindow {
+    [super resignKeyWindow];
+    if (island.expanded) [island expand:NO animated:NO];
+}
+@end
+
+void toggleDashboard(void) {
+    [island expand:!island.expanded animated:YES];
+    if (island.expanded) [compactPanel makeKeyWindow];
+}
+
 static void showIsland(void) {
     if (!compactPanel) {
-        compactPanel = [[CaptionPanel alloc] initWithContentRect:NSZeroRect
+        compactPanel = [[DashboardPanel alloc] initWithContentRect:NSZeroRect
             styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel
             backing:NSBackingStoreBuffered defer:NO];
         compactPanel.level = panel.level;
         compactPanel.collectionBehavior = panel.collectionBehavior;
         compactPanel.backgroundColor = NSColor.clearColor;
         compactPanel.opaque = NO;
+        compactPanel.hasShadow = NO;
+        compactPanel.ignoresMouseEvents = YES;
         compactPanel.hidesOnDeactivate = NO;
         compactPanel.animationBehavior = NSWindowAnimationBehaviorNone;
         island = [[RestingNotch alloc] initWithFrame:NSZeroRect];
         island.action = ^(NSInteger index) {
+            [island expand:NO animated:NO];
             if (index == 0) showWorkspace();
             if (index == 1) toggleCaptions();
             if (index == 2) markChapter();
             if (index == 3 && !finishing) post(Toggle,0,nil);
-            if (index==0) [island expand:NO animated:YES];
         };
         compactPanel.contentView = island;
     }
@@ -158,12 +178,11 @@ static void showIsland(void) {
     CGFloat camera = top ? NSWidth(display.frame)-NSWidth(display.auxiliaryTopLeftArea)-NSWidth(display.auxiliaryTopRightArea) : 0;
     island.cameraWidth = MAX(camera,166);
     island.menuHeight = MAX(top,29);
-    CGFloat width = island.cameraWidth+2*shoulder+84;
-    CGFloat edge = top ? NSMaxY(display.frame) : NSMaxY(display.visibleFrame);
-    island.collapsed = NSMakeRect(round(NSMidX(display.frame)-width/2),edge-island.menuHeight,width,island.menuHeight);
-    refreshDashboard();
+    island.topEdge = top ? NSMaxY(display.frame) : NSMaxY(display.visibleFrame);
+    // Sit just under the physical cutout. No menu or toolbar sized hit region.
+    island.collapsed = NSMakeRect(round(NSMidX(display.frame)-24),island.topEdge-top-2,48,2);
     [island expand:NO animated:NO];
-    [compactPanel orderFrontRegardless];
+    refreshDashboard();
 }
 BOOL captionsEnabled(void) { return captions; }
 void refreshDashboard(void) {
@@ -174,6 +193,10 @@ void refreshDashboard(void) {
     island.languages = starting ? @"STARTING" : finishing ? @"ENDING" : live ? @"● LIVE" : @"IDLE";
     island.privacy = historyNotice();
     [island refresh];
+    if (!island.expanded) {
+        if (island.listening || island.busy) [compactPanel orderFrontRegardless];
+        else [compactPanel orderOut:nil];
+    }
 }
 static void hideCaptionWindow(void) {
     [body.layer removeAnimationForKey:@"phrase"];
@@ -413,6 +436,12 @@ static GlanceDelegate *host;
 - (void)applicationDidChangeScreenParameters:(NSNotification *)note { if (panel) showIsland(); }
 - (void)openControls:(NSButton *)sender {
     screen = item.button.window.screen ?: NSScreen.mainScreen;
+    NSEvent *event = NSApp.currentEvent;
+    if (event.type == NSEventTypeRightMouseUp || (event.modifierFlags & NSEventModifierFlagControl)) {
+        toggleDashboard();
+        return;
+    }
+    if (island.expanded) [island expand:NO animated:NO];
     showControls(sender);
 }
 - (void)windowDidMove:(NSNotification *)notification {
@@ -498,7 +527,8 @@ uint64_t gc_open(void) {
         prepareControls();
         item.button.target = host;
         item.button.action = @selector(openControls:);
-        item.button.toolTip = @"Glance · On device";
+        [item.button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];
+        item.button.toolTip = @"Glance · Right-click for dashboard";
         item.button.image = [NSImage imageWithSystemSymbolName:@"waveform" accessibilityDescription:@"Glance"];
         EventTypeSpec keys[] = {{kEventClassKeyboard,kEventHotKeyPressed},{kEventClassKeyboard,kEventHotKeyReleased}};
         InstallApplicationEventHandler(keyHandler,2,keys,NULL,NULL);
@@ -530,7 +560,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
         if (changed) {
             item.button.image = [NSImage imageWithSystemSymbolName:recording ? @"waveform.circle.fill" : @"waveform" accessibilityDescription:@"Glance"];
             item.button.contentTintColor = recording ? NSColor.systemIndigoColor : nil;
-            item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? ([@"Glance · " stringByAppendingString:inputName()]) : @"Glance · On device";
+            item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? ([@"Glance · " stringByAppendingString:inputName()]) : @"Glance · Right-click for dashboard";
             if (preparing) gc_hide();
             if (recording) {
                 beginHistory();

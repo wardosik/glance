@@ -181,10 +181,14 @@ static NSPopover *popover;
     icon.frame = NSMakeRect(15,591,42,42);
     [self.view addSubview:icon];
     [self text:@"Glance" frame:NSMakeRect(63,612,125,19) size:15 color:0xf3f3f6];
-    _note = [self text:@"" frame:NSMakeRect(63,594,235,16) size:11 color:0xadadba];
+    _note = [self text:@"" frame:NSMakeRect(63,594,165,16) size:11 color:0xadadba];
     MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(306,596,32,32) action:Quit];
     quit.toolTip = @"Quit Glance";
     [quit setAccessibilityLabel:quit.toolTip];
+    MenuAction *dashboard = [self button:@"" symbol:@"rectangle.topthird.inset.filled" frame:NSMakeRect(230,596,32,32) action:Quit];
+    dashboard.action = @selector(openDashboard:);
+    dashboard.toolTip = @"Open notch dashboard";
+    [dashboard setAccessibilityLabel:dashboard.toolTip];
     _settings = [self button:@"" symbol:@"slider.horizontal.3" frame:NSMakeRect(268,596,32,32) action:Quit];
     _settings.action = @selector(changeSize:);
     [_settings setAccessibilityLabel:@"Show or hide settings"];
@@ -313,6 +317,10 @@ static NSPopover *popover;
         v.frame = frame;
     }];
     popover.contentSize = size;
+}
+- (void)openDashboard:(id)sender {
+    [popover close];
+    toggleDashboard();
 }
 - (void)toggleWindow:(id)sender { toggleCaptions(); }
 - (void)openHistory:(id)sender {

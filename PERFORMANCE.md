@@ -1,5 +1,9 @@
 # Glance workspace measurements
 
+## Listening indicator 0.8.1
+
+The overlay test checks that Glance has no idle overlay, listening uses a 48 × 2 point shadowless line and the collapsed panel ignores mouse events and cannot take keyboard focus. Speech and caption toggles leave the dashboard collapsed. The earlier dimensions below apply to 0.8.0.
+
 ## Dashboard build 0.8.0
 
 The uncompressed app occupies 4.02 MiB. The app launched with capture off, a 328 × 38 point dashboard centered over the camera on a 1800 × 1169 point display, and a 17.8 MiB idle footprint in one vmmap sample. Caption windows are off at launch. Neither recognition model is included in that app size.
