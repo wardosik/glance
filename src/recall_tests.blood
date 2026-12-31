@@ -46,3 +46,10 @@ test "simultaneous capture preserves finals and keeps playback out of dictation"
     assert recent(s, 500, 30000) == "Other speaker I can do it. Thanks."
     assert dictation(s, 31000, 30000) == ""
 }
+
+test "light cleanup is explicit and preserves numeric and multilingual text" {
+    assert light_cleanup("today  i dont have 3.5 hours .", true) == "Today I don't have 3.5 hours."
+    assert light_cleanup("שלום i 12:30", false) == "שלום i 12:30"
+    assert light_cleanup("Élodie, i'm here !", true) == "Élodie, I'm here!"
+    assert light_cleanup("", true).is_empty()
+}

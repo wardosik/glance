@@ -246,7 +246,7 @@ static NSPopover *popover;
     _models = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,210,194,28)];
     _models.font = [NSFont systemFontOfSize:12];
     [_models setAccessibilityLabel:@"Optional Ollama cleanup model"];
-    _models.toolTip = @"Only ⌥⇧V sends recent text to your Ollama server. Verbatim skips the model.";
+    _models.toolTip = @"Verbatim and Light run without Ollama. A selected model receives text on insertion or an explicit Workspace question.";
     _models.target = self;
     _models.action = @selector(changeModel:);
     [self.view addSubview:_models];
@@ -293,6 +293,9 @@ static NSPopover *popover;
 - (void)populateModels:(NSArray *)names {
     [_models removeAllItems];
     [_models addItemWithTitle:@"Verbatim · No cleanup"];
+    [_models addItemWithTitle:@"Light · On device"];
+    _models.lastItem.tag = 2;
+    _models.lastItem.toolTip = @"Tidy punctuation and spacing, plus basic English capitalization and contractions. No model required.";
     for (NSString *name in names) {
         [_models addItemWithTitle:name];
         _models.lastItem.representedObject = name;
@@ -466,6 +469,7 @@ static NSPopover *popover;
 @end
 
 static Controls *controls;
+bool gc_light(void) { return controls.models.selectedItem.tag == 2; }
 NSString *selectedModel(void) { return controls.models.selectedItem.representedObject; }
 
 BOOL languagesReady(void) {

@@ -77,3 +77,29 @@ priv fn cleanup_request(model: str, words: str) -> str {
     if model.is_empty() || words.is_empty() { return "" }
     std.json.encode(Cleanup { model: model.clone(), prompt: words.clone() })
 }
+
+// Explicit paste-time formatting. Never change the transcript or a model
+// input. Only touch whole tokens and leave identifiers and numbers intact.
+priv fn light_cleanup(words: str, english: bool) -> str {
+    let parts: Vec<str> = []
+    for word in words.split(" ") {
+        if word.is_empty() { continue }
+        if english && word == "i" { parts.push("I") }
+        else if english && (word == "i'm" || word == "im") { parts.push("I'm") }
+        else if english && word == "i'll" { parts.push("I'll") }
+        else if english && word == "i've" { parts.push("I've") }
+        else if english && word == "dont" { parts.push("don't") }
+        else if english && word == "didnt" { parts.push("didn't") }
+        else if english && word == "wont" { parts.push("won't") }
+        else { parts.push(word.clone()) }
+    }
+    let text = std.text.join(parts, " ").replace(" ,", ",").replace(" .", ".").replace(" ?", "?").replace(" !", "!")
+    if !english || text.is_empty() { return text }
+    let c = text.byte(0)
+    let upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    if c >= 97 && c <= 122 {
+        let i = c.to_u64() - 97
+        text = std.text.join([upper[i..i + 1].clone(), text[1..text.len()].clone()], "")
+    }
+    text
+}

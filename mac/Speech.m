@@ -87,7 +87,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     tinyasr_models *models[2];
     tinyasr_session *stream;
     TinylidModel *identifier;
-    NSUInteger source, quiet;
+    NSUInteger source, quiet, zeroFrames;
     BOOL automatic;
     Recognizer *modelOwner;
     double committedThrough;
@@ -177,6 +177,16 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
 }
 
 - (void)feed:(const float *)pcm count:(NSUInteger)n {
+    // Only skip sustained digital silence, never threshold quiet speech.
+    // Give the decoder eight seconds to commit and settle first.
+    if (n && !pcm[0]) {
+        NSUInteger i=1;
+        while (i<n && pcm[i]==0) i++;
+        if (i==n) {
+            if (zeroFrames>=8*16000) return;
+            zeroFrames+=n;
+        } else zeroFrames=0;
+    } else zeroFrames=0;
     if (!identifier) {
         [self events:tinyasr_session_push(stream,pcm,n)];
         return;
@@ -214,9 +224,13 @@ int smokeTest(NSString *path, NSUInteger language) {
     AVAudioFile *in = [[AVAudioFile alloc] initForReading:[NSURL fileURLWithPath:path] error:nil];
     if (!in || in.processingFormat.sampleRate != 16000 || in.processingFormat.channelCount != 1) return 2;
     __block BOOL partial = NO, final = NO, failed = NO;
+    BOOL paired = [NSProcessInfo.processInfo.environment[@"GLANCE_TEST_PAIR"] boolValue];
+    NSMutableArray *left = paired ? NSMutableArray.array : nil;
+    NSMutableArray *right = paired ? NSMutableArray.array : nil;
     Recognizer *r = [[Recognizer alloc] initWithLanguage:language output:^(BOOL done, NSUInteger lang, NSString *text) {
         if (!done) { partial = YES; return; }
         final = YES;
+        [left addObject:text];
         for (NSString *phrase in [captionPhrases(text) componentsSeparatedByString:@"\n"]) {
             printf("%s\t%s\n",speechCodes()[lang].UTF8String,phrase.UTF8String);
             if (!translationRoute(speechCodes()[lang],target).count) continue;
@@ -225,9 +239,17 @@ int smokeTest(NSString *path, NSUInteger language) {
             else printf("translation\t%s\n",result.UTF8String);
         }
     }];
+    Recognizer *second = paired && r ? [[Recognizer alloc] initWithLanguage:language sharing:r
+        output:^(BOOL done,NSUInteger lang,NSString *text) {
+            if (done) [right addObject:text];
+        }] : nil;
     AVAudioPCMBuffer *buf = [[AVAudioPCMBuffer alloc] initWithPCMFormat:in.processingFormat frameCapacity:320];
-    while ([in readIntoBuffer:buf error:nil] && buf.frameLength)
+    while ([in readIntoBuffer:buf error:nil] && buf.frameLength) @autoreleasepool {
         [r feed:buf.floatChannelData[0] count:buf.frameLength];
+        [second feed:buf.floatChannelData[0] count:buf.frameLength];
+    }
     [r finish];
+    [second finish];
+    if (paired && (!second || ![left isEqual:right])) return 3;
     return partial && final && !failed ? 0 : 1;
 }

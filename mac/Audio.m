@@ -10,6 +10,7 @@
 enum { Capacity = 131072, Chunk = 4096 };
 typedef struct {
     _Atomic uint64_t write, read;
+    unsigned wakeFrames;
     float samples[Capacity];
 } Ring;
 
@@ -31,7 +32,7 @@ typedef struct {
 
 static Sound *active;
 
-static void receive(Ring *r, const AudioBufferList *list) {
+static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t signal) {
     if (!list || list->mNumberBuffers == 0) return;
     AudioBuffer b = list->mBuffers[0];
     if (!b.mData || b.mNumberChannels != 1) return;
@@ -43,6 +44,9 @@ static void receive(Ring *r, const AudioBufferList *list) {
     memcpy(r->samples+pos,b.mData,first*sizeof(float));
     if (n>first) memcpy(r->samples,(float *)b.mData+first,(n-first)*sizeof(float));
     atomic_store(&r->write,start+n);
+    // Coalesce small device callbacks into at most 10 ms of input.
+    // Even the last short buffer is drained when capture stops.
+    if (start+n-atomic_load(&r->read) >= r->wakeFrames) dispatch_source_merge_data(signal,1);
 }
 
 @implementation Sound
@@ -95,6 +99,7 @@ static void receive(Ring *r, const AudioBufferList *list) {
 
 - (BOOL)setupBuffers:(double)rate {
     if (rate <= 0) return NO;
+    ring.wakeFrames = MIN(Chunk,MAX(1,rate/100));
     AVAudioFormat *native = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channels:1];
     AVAudioFormat *speech = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:16000 channels:1];
     input = [[AVAudioPCMBuffer alloc] initWithPCMFormat:native frameCapacity:Chunk];
@@ -123,8 +128,7 @@ static void receive(Ring *r, const AudioBufferList *list) {
     dispatch_source_t signal = wake;
     result = AudioDeviceCreateIOProcIDWithBlock(&proc,aggregate,NULL,
         ^(const AudioTimeStamp *now,const AudioBufferList *in,const AudioTimeStamp *start,AudioBufferList *out,const AudioTimeStamp *end){
-            receive(r,in);
-            dispatch_source_merge_data(signal,1);
+            receive(r,in,signal);
         });
     if (result) return result;
     return AudioDeviceStart(aggregate,proc);
@@ -145,8 +149,7 @@ static void receive(Ring *r, const AudioBufferList *list) {
     [node installTapOnBus:0 bufferSize:1024 format:format block:^(AVAudioPCMBuffer *buf, AVAudioTime *when) {
         Sound *sound = weakSelf;
         if (!sound) return;
-        receive(&sound->ring,buf.audioBufferList);
-        dispatch_source_merge_data(sound->wake,1);
+        receive(&sound->ring,buf.audioBufferList,sound->wake);
     }];
     NSError *error = nil;
     if (![mic startAndReturnError:&error]) {

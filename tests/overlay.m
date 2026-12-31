@@ -265,6 +265,8 @@ int main() {
         NSCAssert(!selectedModel(),@"Raw recall by default");
         [controls populateModels:@[@"tiny"]];
         [controls.models selectItemAtIndex:1];
+        NSCAssert(gc_light() && !selectedModel(),@"Light cleanup is offline");
+        [controls.models selectItemAtIndex:2];
         NSCAssert([selectedModel() isEqual:@"tiny"],@"Model picker");
         [controls.models selectItemAtIndex:0];
         NSWindow *p=[[NSWindow alloc] initWithContentRect:controls.view.bounds styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];

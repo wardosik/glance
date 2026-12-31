@@ -20,6 +20,9 @@ say -v Samantha -r 290 --file-format=WAVE --data-format=LEI16@16000 -o build/fas
 "$app" --smoke build/fast.wav en he | tee build/fast.txt
 grep -qi '^en.*thank you' build/fast.txt
 grep -q '^translation.*תודה' build/fast.txt
+GLANCE_TEST_THREADS=3 "$app" --smoke build/fast.wav en > build/quality.txt
+GLANCE_TEST_THREADS=1 GLANCE_TEST_PAIR=1 "$app" --smoke build/fast.wav en > build/paired.txt
+cmp build/quality.txt build/paired.txt
 if say -v '?' | grep '^Carmit ' >/dev/null; then
   say -v Carmit --file-format=WAVE --data-format=LEI16@16000 -o build/he.wav "אנחנו יכולים לשלוח את זה ביום שישי, אם הלקוח יאשר."
   "$app" --smoke build/he.wav he | tee build/he.txt
