@@ -9,6 +9,8 @@ for file in LICENSE UNICODE-LICENSE.txt THIRD-PARTY-NOTICES.md; do
 done
 cp .deps/speexdsp-1.2.1/COPYING "$dest/SpeexDSP.txt"
 cp .deps/llama.cpp-b6789/LICENSE "$dest/llama.cpp.txt"
+cp .deps/whisper/LICENSE "$dest/whisper.blood.txt"
+cp .deps/whisper/THIRD_PARTY.md "$dest/whisper.blood-notices.md"
 cd .deps
 {
 for lib in tinyasr ct2 sp ct2/third_party/{spdlog,ruy,ruy/third_party/cpuinfo,ruy/third_party/cpuinfo/deps/clog} sp/third_party/{absl,darts_clone,esaxx,protobuf-lite}; do

@@ -2,6 +2,7 @@
 #import "Dictionary.m"
 #import "../mac/Workspace.m"
 static NSDictionary *appendWords(NSString *text,BOOL mic,double stamp) { return appendTurn(text,mic,stamp,0); }
+NSString *recallShortcut(void) { return @"⌥1"; }
 NSString *selectedModel(void) { return nil; }
 void connectCleanupMenu(NSPopUpButton *menu) { [menu addItemWithTitle:@"Light · No model"]; }
 void showAdvanced(void) {}
@@ -40,6 +41,8 @@ int main(void) {
         resetSuggestions();
         NSCAssert(!suggestedWords().count,@"Stop forgets candidates");
         learning=NO;
+        quietKeychain();
+        NSCAssert(quietKeys,@"Automatic Keychain prompts disabled");
         // Use neither a user's database nor a persistent Keychain item.
         NSDictionary *attrs = @{(__bridge id)kSecAttrKeyType:(__bridge id)kSecAttrKeyTypeECSECPrimeRandom,
                                 (__bridge id)kSecAttrKeySizeInBits:@256};
@@ -70,6 +73,12 @@ int main(void) {
         test.rows = rows.mutableCopy;
         [test filterRows];
         NSCAssert([test.body.string containsString:@"Maya"],@"Latest chapter");
+        NSCAssert(test.chapters.count==2 && test.trace.hidden,@"Conversations indexed across time gaps");
+        NSEvent *selectAll=[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand timestamp:0 windowNumber:test.window.windowNumber context:nil characters:@"a" charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:0];
+        [test.window makeFirstResponder:test.body];
+        NSCAssert([test.window performKeyEquivalent:selectAll] && test.context.length==test.body.string.length,@"Command-A includes entire transcript");
+        [test.body setSelectedRange:NSMakeRange(0,0)];
+        [test toggleTrace]; [test toggleTrace];
         NSView *v = test.window.contentView;
         [v layoutSubtreeIfNeeded];
         [v displayIfNeeded];
@@ -86,7 +95,7 @@ int main(void) {
         NSCAssert(test.ranges.count==2,@"Search across gaps");
         test.query.stringValue=@""; [test filterRows];
         [test.window setContentSize:NSMakeSize(1080,724)];
-        NSCAssert(NSWidth(test.logView.frame)==1032 && NSWidth(test.trace.frame)==1032,@"Responsive transcript and timeline");
+        NSCAssert(NSWidth(test.logView.frame)==780 && NSWidth(test.trace.frame)==780,@"Responsive transcript and timeline");
         [test.body setSelectedRange:[test.ranges[1] rangeValue]];
         NSCAssert([test.context isEqual:@"Thursday works for me."],@"Exact timeline selection");
         [test receive:@{@"text":@"We agreed on Friday for the review.",@"t":@(now-1280),@"mic":@NO,@"chapter":rows.lastObject[@"chapter"]}];
@@ -98,6 +107,22 @@ int main(void) {
         rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
         [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
         [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:@"build/transcript.png" atomically:YES];
+        [test.list selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+        [test openChapter];
+        NSCAssert(test.shown.count==5 && ![test.body.string containsString:@"Thursday"],@"Conversation view");
+        [test askLocal];
+        NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:4];
+        while (!test.rows[2][@"summary"] && deadline.timeIntervalSinceNow>0)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+        NSString *summary=test.rows[2][@"summary"];
+        NSCAssert([summary containsString:@"Maya"] && [summary containsString:@"Mac audio"] && !test.digest.hidden,@"Saved inline source-aware highlights");
+        [recent removeAllObjects];
+        NSCAssert([readRows(now-86400,now+1,&invalid)[2][@"summary"] isEqual:summary],@"Encrypted summary survives cold read");
+        [v layoutSubtreeIfNeeded];
+        rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
+        [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
+        [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:@"build/summary.png" atomically:YES];
+        [test allRows];
         [test.track selectItemAtIndex:1];
         [test filterRows];
         NSCAssert(test.ranges.count==3,@"Filter both topics by input");
@@ -138,8 +163,42 @@ int main(void) {
         NSCAssert(replaceRow(rows[1],@"Thursday is fine."),@"Archive edit");
         NSCAssert(!replaceRow(rows[1],@"Stale edit"),@"No stale overwrite");
         NSCAssert([readRows(now-86400,now+1,&invalid)[1][@"text"] isEqual:@"Thursday is fine."],@"Encrypted update survives reload");
+        for (int j=0;j<400;j++) appendWords([NSString stringWithFormat:@"Line %d",j],YES,now+j*.1);
+        [recent removeAllObjects];
+        [test reload];
+        [test windowWillClose:[NSNotification notificationWithName:NSWindowWillCloseNotification object:test.window]];
+        [test reload];
+        deadline=[NSDate dateWithTimeIntervalSinceNow:6];
+        while ((test.loading || test.paging) && deadline.timeIntervalSinceNow>0)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+        NSCAssert(test.rows.count==406 && test.shown.count==406 && [test.body.string containsString:@"Line 399"] && [test.body.string containsString:@"Thursday is fine."],@"Rapid close and reopen recovers full multi-page transcript");
+        NSCAssert([test.window performKeyEquivalent:selectAll] && test.context.length==test.body.string.length,@"Select all after paging");
+        for (NSUInteger j=0;j<test.shown.count;j++)
+            NSCAssert([[test.body.string substringWithRange:[test.ranges[j] rangeValue]] isEqual:test.shown[j][@"text"]],@"Correct edit range after paging");
+        appendWords(@"Same timestamp",YES,now+40);
+        appendWords(@"Other input",NO,now+40);
+        NSCAssert(pageRows(0,now+41,&invalid,1).count==2,@"Page never loses a simultaneous phrase");
         session=[@[rows[0]] mutableCopy];
         NSCAssert(replaceRow(rows[0],@"Local edit") && [session[0][@"text"] isEqual:@"Local edit"],@"Session edit");
+        // Old rows are excluded before key lookup. No real key or interactive
+        // access is used. Simulate a denied decrypt with an unrelated test key.
+        sqlite3_exec(database,"UPDATE entries SET sealed=substr(sealed,5)",NULL,NULL,NULL);
+        [recent removeAllObjects];
+        NSCAssert(earlierBlocked && lockedSample(NO) && !readRows(0,DBL_MAX,&invalid).count && !earlierKey,@"Startup skips locked archive");
+        earlierKey=SecKeyCreateRandomKey((__bridge CFDictionaryRef)attrs,NULL);
+        earlierBlocked=NO;
+        invalid=NO;
+        NSCAssert(!readRows(0,DBL_MAX,&invalid).count && invalid && earlierBlocked,@"First failed decrypt stops loop");
+        invalid=NO;
+        for (int i=0;i<50;i++)
+            NSCAssert(!readRows(0,DBL_MAX,&invalid).count && !invalid,@"No automatic retries after denial");
+        appendWords(@"Newest",YES,now+50);
+        NSCAssert(readRows(0,DBL_MAX,&invalid).count==1,@"New transcripts remain usable with locked history");
+        CFRelease(earlierKey);
+        earlierKey=(SecKeyRef)CFRetain(privateKey);
+        earlierBlocked=NO;
+        NSCAssert(readRows(0,DBL_MAX,&invalid).count==410 && !invalid,@"Authorized archive merges both generations");
+        CFRelease(earlierKey);
         sqlite3_close(database);
         CFRelease(privateKey);
         CFRelease(publicKey);

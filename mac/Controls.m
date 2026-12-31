@@ -234,7 +234,7 @@ static NSPopover *popover;
     [dashboard setAccessibilityLabel:dashboard.toolTip];
     _settings = [self button:@"" symbol:@"slider.horizontal.3" frame:NSMakeRect(242,640,32,32) action:Quit];
     _settings.action = @selector(openHistory:);
-    [_settings setAccessibilityLabel:@"Settings and timeline"];
+    [_settings setAccessibilityLabel:@"Transcript library"];
     _start = [self button:@"Start listening" symbol:@"waveform" frame:NSMakeRect(18,543,318,39) action:Toggle];
     _captionToggle = [self button:@"Add live captions" symbol:@"captions.bubble" frame:NSMakeRect(12,506,192,32) action:Preview];
     _captionToggle.action = @selector(toggleWindow:);
@@ -309,7 +309,7 @@ static NSPopover *popover;
     _engine.target = self;
     _engine.action = @selector(changeEngine:);
     [self.view addSubview:_engine];
-    [self text:@"Cleanup model" frame:NSMakeRect(16,215,128,18) size:13 color:0xe1e2e9];
+    [self text:@"Insert format" frame:NSMakeRect(16,215,128,18) size:13 color:0xe1e2e9];
     _models = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,210,194,28)];
     _models.font = [NSFont systemFontOfSize:12];
     [_models setAccessibilityLabel:@"Format inserted text"];
@@ -363,7 +363,7 @@ static NSPopover *popover;
 - (void)changeSize:(id)sender {
     _compact = !_compact;
     _settings.symbol = _compact ? @"slider.horizontal.3" : @"arrow.backward";
-    _settings.toolTip = _compact ? @"Settings and timeline" : @"Return to timeline";
+    _settings.toolTip = _compact ? @"Transcript library" : @"Return to library";
     [_settings setAccessibilityLabel:_settings.toolTip];
     _settings.needsDisplay = YES;
     NSSize size = NSMakeSize(354,_compact ? 386 : 692);
@@ -441,35 +441,53 @@ static NSPopover *popover;
     [_models addItemWithTitle:installed ? @"Qwen 0.5B · Local" : @"Download Qwen · 429 MB…"];
     _models.lastItem.tag=installed ? 4 : 3;
     if (installed) _models.lastItem.representedObject=@"Qwen 0.5B";
-    [_models selectItemAtIndex:installed && [NSUserDefaults.standardUserDefaults boolForKey:@"LocalQwen"] ? 2 :
+    BOOL ready=whisperInstalled();
+    [_models addItemWithTitle:ready ? @"Whisper · English" : @"Get Whisper · 488 MB…"];
+    _models.lastItem.tag=ready ? 5 : 6;
+    _models.lastItem.toolTip=@"Recheck recent English speech on insert. Uses a temporary audio buffer in memory while listening in English.";
+    [_models selectItemAtIndex:ready && [NSUserDefaults.standardUserDefaults boolForKey:@"UseWhisper"] ? 3 : installed && [NSUserDefaults.standardUserDefaults boolForKey:@"LocalQwen"] ? 2 :
         [NSUserDefaults.standardUserDefaults boolForKey:@"LightCleanup"] ? 1 : 0];
     [self syncModels];
 }
 - (void)changeModel:(NSPopUpButton *)sender {
     NSInteger tag=sender.selectedItem.tag;
-    if (tag!=3) {
+    BOOL whisper=tag==5 || tag==6;
+    if (whisper && ![NSUserDefaults.standardUserDefaults boolForKey:@"UseWhisper"]) {
+        NSAlert *a=NSAlert.new;
+        a.messageText=@"Recheck English speech on insert?";
+        a.informativeText=@"Whisper Small uses the last 30–120 seconds of audio in memory while listening in English. Both inputs uses only the mic. Stop clears the buffer. Live captions and saved text stay unchanged. Other languages use the live transcript.";
+        [a addButtonWithTitle:@"Cancel"]; [a addButtonWithTitle:tag==6 ? @"Download 488 MB & enable" : @"Enable"];
+        if ([a runModal]!=NSAlertSecondButtonReturn) { [self populateModels:@[]]; return; }
+    }
+    if (tag!=3 && tag!=6) {
         [_models selectItemAtIndex:sender.indexOfSelectedItem];
         [NSUserDefaults.standardUserDefaults setBool:tag==2 forKey:@"LightCleanup"];
         [NSUserDefaults.standardUserDefaults setBool:tag==4 forKey:@"LocalQwen"];
+        [NSUserDefaults.standardUserDefaults setBool:whisper forKey:@"UseWhisper"];
+        refreshWhisper();
         [self syncModels];
         return;
     }
-    [_models selectItemAtIndex:2];
-    _models.lastItem.title=@"Downloading Qwen…";
+    [_models selectItemAtIndex:sender.indexOfSelectedItem];
+    _models.selectedItem.title=@"Downloading…";
     _models.enabled=NO;
     [self syncModels];
-    installSmallModel(^(NSString *error){
+    installInsertModel(whisper,^(NSString *error){
         self.models.enabled=YES;
-        if (!error) [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"LocalQwen"];
+        if (!error) {
+            [NSUserDefaults.standardUserDefaults setBool:!whisper forKey:@"LocalQwen"];
+            [NSUserDefaults.standardUserDefaults setBool:whisper forKey:@"UseWhisper"];
+            refreshWhisper();
+        }
         [self populateModels:@[]];
         if (error) { NSAlert *a=NSAlert.new; a.messageText=error; [a runModal]; }
-        else noteActivity(@"Qwen ready on this Mac");
+        else noteActivity(whisper ? @"Whisper ready on this Mac" : @"Qwen ready on this Mac");
     });
 }
 - (void)changeRecall:(id)sender {
     NSInteger seconds[] = {30,60,120};
     [NSUserDefaults.standardUserDefaults setInteger:seconds[_duration.indexOfSelectedItem] forKey:@"RecallSeconds"];
-    if (sender==_duration) return;
+    if (sender==_duration) { refreshWhisper(); return; }
     if (sender == _rolling && _rolling.indexOfSelectedItem == 2 && historyMode()!=2) {
         NSAlert *a = NSAlert.new;
         a.messageText = @"Save encrypted transcripts on this Mac?";
@@ -478,7 +496,7 @@ static NSPopover *popover;
         [a addButtonWithTitle:@"Enable history"];
         if ([a runModal]!=NSAlertSecondButtonReturn) { [_rolling selectItemAtIndex:historyMode()]; return; }
     }
-    if (_rolling.indexOfSelectedItem!=0 && textFolder().length) setTextFolder(nil);
+    if (_rolling.indexOfSelectedItem==1 && textFolder().length) setTextFolder(nil);
     [NSUserDefaults.standardUserDefaults setInteger:_rolling.indexOfSelectedItem forKey:@"HistoryMode"];
     _rolling.toolTip = historyNotice();
     historyChanged();
@@ -741,7 +759,7 @@ void dismissControls(void) { popover.animates=NO; [popover performClose:nil]; }
 static void refreshInsert(void) {
     BOOL allowed=AXIsProcessTrusted();
     BOOL enable=!allowed && !controls.recording;
-    controls.recallLabel.title=enable ? @"Enable…" : @"Insert last";
+    controls.recallLabel.title=enable ? @"Access…" : allowed ? @"Insert last" : @"Copy last";
     controls.recallLabel.symbol=enable ? @"lock.open" : @"text.insert";
     controls.recallLabel.toolTip=allowed ? @"Insert at the cursor. Both uses mic only." : @"Allow Glance in Privacy & Security → Accessibility to insert at the cursor.";
     if (enable) controls.recallLabel.enabled=YES;

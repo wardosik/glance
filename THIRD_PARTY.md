@@ -13,3 +13,7 @@ The MIT license in this repository covers Glance. Each bundled component keeps i
 - [Qwen2.5 0.5B Instruct GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF), Apache 2.0. The optional Q4_0 weights download separately.
 
 The build downloads unmodified snapshots pinned in scripts/deps.sh, scripts/local.sh and scripts/models.py. Checksums refer to the uncompressed resources. The app downloads additional packs using the pinned revisions in assets/languages.json. The original model weights are not stored in the Git repository.
+
+## Optional English recognition
+
+[whisper.blood](https://github.com/Heman10x-NGU/whisper.blood/tree/9d2bb14a1a004902de43393d4eced2e2a5d3d0c3) is MIT licensed. The packaged helper adds bounded standard input and single-chunk processing for microphone or system audio. See whisper.blood.txt and whisper.blood-notices.md in Resources/Licenses. English Small weights are a separate opt-in download from ggerganov/whisper.cpp (OpenAI Whisper, MIT). No ACFT weights are included.

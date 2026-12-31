@@ -13,9 +13,9 @@ Save any open transcript and quit the previous copy before switching.
 
 **Quit immediately.** Click the menu bar waveform and choose the red **Quit** button, or right-click it and choose **Stop & Quit Glance**. The menu shows the listening state and selected source during capture. Quit disconnects the inputs, drops unfinished drafts and closes Glance. Session-only text disappears on exit. Already submitted encrypted history writes can finish. To keep reviewing the current session, use **Stop Listening** instead. Closing the caption window alone leaves listening on.
 
-**Workspace.** Click the waveform and the sliders, or right-click the waveform and choose Settings. Workspace opens the timeline. **More → Audio & caption settings…** includes language, placement, power, cleanup and history. More also contains Dictionary, Activity, Shortcuts, TXT export and Delete history.
+**Library.** Opening Glance shows your transcripts. Open the app again, click the sliders, or right-click the waveform and choose Transcript library. The sidebar groups new listening sessions and gaps of at least three minutes. Choose a conversation or scroll through All transcripts. Settings includes language, placement, CPU use, insert shortcuts and history.
 
-**Dashboard.** Click the chevron by the camera. Two live lines fit inside the menu bar. Both shows Mac and Mic separately. Rest the pointer for 250 ms to see four lines of scrollback. Moving across the strip postpones expansion. Click the text or the arrow to pin eight lines. Scroll back to review. The minus hides the strip and leaves capture running. Rolling mode omits finalized scrollback.
+**Dashboard.** Click the chevron by the camera. Two live lines fit inside the menu bar. Both shows Mac and Mic separately. Rest the pointer for 85 ms to see four lines of scrollback. Moving across the strip postpones expansion. Click the text or the arrow to pin eight lines. Scroll back to review. The minus hides the strip and leaves capture running. Rolling mode omits finalized scrollback.
 
 Drag the left grip to set a width, including past the automatic menu boundary. Manual width can cover app menus. Double-click to restore automatic sizing. With Accessibility permission Glance measures menu positions when the frontmost app changes. A compact fallback applies if measurement fails.
 
@@ -23,7 +23,7 @@ Drag the left grip to set a width, including past the automatic menu boundary. M
 
 **Copy and save.** **Copy all** and **Save TXT** export the finalized lines still in the capture buffer, including matching translations. Both labels each source. For a shorter excerpt, right-click the waveform during capture and choose **Copy last**. This uses the insert duration and includes drafts. Both limits this action to your microphone.
 
-**Auto-save TXT.** With Session history selected, choose a folder in Workspace once. Glance starts a new file on the first finalized line and appends timestamps, input labels and original text. This applies to future lines only. The setting persists across launches. Use **Manage** to turn it off. Switching history modes also disables it. TXT files are plain text and survive Clear, Delete history and later corrections. Choose a local folder outside of synced storage for privacy. Delete these files in Finder.
+**Auto-save TXT.** More → Auto-save TXT offers a local folder under `~/Library/Application Support/Glance/Transcripts`. After you opt in, each listening session writes a new plain text file starting with the next finalized phrase. Open Local files to reveal the destination, or manage the setting in More. TXT copies remain after corrections or deletion of encrypted history. A synced folder may upload text. Rolling mode disables automatic TXT.
 
 **History.** Choose a retention policy before starting. Finalized phrases appear automatically while the workspace is open.
 
@@ -33,9 +33,9 @@ Drag the left grip to set a width, including past the automatic menu boundary. M
 | Rolling | Retain only the selected insertion window in memory, clear on stop and omit these words from Workspace. |
 | Until deleted · Encrypted | Finalized text and input labels stay in a local archive across restarts until explicitly deleted. The live insertion buffer holds about two minutes. |
 
-**Timeline.** Choose Today, Yesterday or Date range. Search by word or local time and filter inputs. The two rows show the density of finalized phrases. Drag across the bars to jump to the closest phrase. Use the left and right keys for individual phrases or the skip buttons to cross pauses of at least 12 seconds. Latest resumes following the stream. Live drafts and final text share the same view.
+**Review.** Search by word, displayed date or local time. Filter by input. Use ⌘A and ⌘C in the transcript, or Copy all, to copy the visible conversation or matching text. More → Toggle timeline shows a two-track density graph. Drag across the bars and use arrow keys to move between phrases. Latest resumes following. Drafts and finalized text appear together.
 
-**Copy last minute** copies matching finalized speech in the 60 seconds ending at the playhead. **Copy selection** copies the selected text. **Summarize…** uses that selection or the same minute. Optional questions and summaries run locally on demand. Check the answers against your transcript.
+**Summarize.** Get timestamped key sentences grouped by microphone and Mac audio. Glance ranks phrases locally by detail, requests and commitments, with coverage across the conversation. Summarizing an unfiltered conversation saves the result with the first phrase under the same retention policy. All transcripts defaults to the latest conversation. Filtered or selected excerpts show a temporary preview. Hide the summary and run again to refresh it after edits. More → Copy last minute uses the minute at the playhead.
 
 **Run Shortcut on selection…** previews the input before passing it to a named Apple Shortcut. Choose a trusted shortcut because it may share data or perform actions.
 
@@ -43,7 +43,9 @@ Drag the left grip to set a width, including past the automatic menu boundary. M
 
 Turn on **Suggest repeated terms and learn from edits** to preselect Remember and suggest words heard on at least three different finalized lines. The app counts up to 384 distinct words in memory per session, skips Rolling mode and clears counts when stopped. Approve the spelling before saving. Dictionary entries stay in the local Keychain until removed from Dictionary, independently of transcript deletion. The limit is 64 entries or 3,800 encoded bytes.
 
-**Storage.** Glance loads the chosen date range when you open Workspace. Long ranges can take more memory. Close Workspace to release the view’s transcript data. Switching modes leaves archived entries in place. Use **More → Delete history…** to erase them.
+**Storage.** Glance loads the most recent page first and adds older pages in the background. Closing the window releases the transcript view's data. A purgeable in-memory cache holds up to 2,048 decrypted entries to speed up reopening. Switching history modes leaves archived entries in place. More → Delete history erases stored transcripts and summaries.
+
+**Locked history after an update.** Version 0.13.1 skips older encrypted rows on startup. They stay in the archive. New encrypted entries use a separate Keychain item. Only **Unlock earlier… → Request access** can initiate an interactive request for the earlier key. macOS may describe this as exporting a key. Denial stops the operation and keeps those entries locked. Access granted for one operation may be insufficient for the whole archive. Background reads do not request interactive access. The app never needs your password entered in a Glance field.
 
 **Privacy.** The live Activity panel shows the last 12 event descriptions since launch, held in memory. Glance does not save audio files. With encrypted history enabled, Apple Security seals each entry using ECIES with AES-GCM and a private key stored in the login Keychain. The SQLite file in `~/Library/Application Support/Glance/History` contains plaintext timestamps and encrypted payloads. File sizes and timing are visible. Clear removes the live transcript. Neither Clear nor Delete history retracts clipboard content, text already pasted, backups or saved files. If the key becomes unavailable the app cannot recover existing entries. Screen sharing can reveal the dashboard, workspace and captions.
 
@@ -51,9 +53,11 @@ Turn on **Suggest repeated terms and learn from edits** to preselect Remember an
 
 - In the waveform menu, change **Insert last** at any time while listening. Click the shortcut to record a new combination with Command, Option or Control, optionally Shift, or a function key from F1 to F20. Escape cancels. Busy indicates that registration failed. Choose a free shortcut.
 - While listening press **⌥⇧V** by default to insert the last 30 seconds, one minute or two minutes at the cursor. In dual mode this shortcut selects only microphone text. It includes the latest draft and uses approximate phrase boundaries. It replaces selected text without pressing Return.
-- Allow Glance in **Privacy & Security → Accessibility** for direct insertion. Glance checks the front app, editor and selection again after cleanup. Native fields use Accessibility text replacement. Chromium and Electron editors can take a few seconds to expose their accessibility tree. Glance sends a single Unicode key event pair to the target process in compatible editors, with control characters replaced by spaces. A sent event does not prove that the editor accepted it. If the field is unavailable, Glance offers a temporary Copy button. It never presses Return.
-- **Cleanup model** starts on Verbatim. Light runs on device without any model. It tidies spacing and punctuation, with limited capitalization and contraction fixes for English. It does not alter saved text.
-- Optional **Qwen 0.5B** downloads directly in Glance (429 MB, verified against a pinned SHA-256 digest). The bundled helper loads it only during requested cleanup or summaries and exits afterwards. No separate app or server is required. Insertion keeps the original if the output changes words. Cleanup never rewrites history.
+- Allow the installed Glance in **Privacy & Security → Accessibility** for direct insertion. A locally signed update may need the previous Glance entry removed with − and the new app added with +. Until macOS recognizes this build, pressing Insert copies recent text locally for ⌘V. Glance checks the front app, editor and selection again after cleanup. Native fields use Accessibility text replacement. Chromium and Electron editors can take a few seconds to expose their accessibility tree. Glance sends a single Unicode key event pair to the target process in compatible editors, with control characters replaced by spaces. A sent event does not prove that the editor accepted it. If the field is unavailable, Glance offers a temporary Copy button. It never presses Return.
+- **On insert** starts on Verbatim. Light runs on device without any model. It tidies spacing and punctuation, with limited capitalization and contraction fixes for English. It does not alter saved text.
+- Optional **Qwen 0.5B** downloads directly in Glance (429 MB, verified against a pinned SHA-256 digest). The bundled helper loads it only during requested insertion cleanup and exits afterwards. No separate app or server is required. Insertion keeps the original if the output changes words. Cleanup never rewrites history.
+
+- Optional **Whisper · English** downloads OpenAI Small English (488 MB). Select English before listening. This mode retains the selected 30, 60 or 120 seconds of audio in RAM. With both inputs only the microphone is included. Stop, clearing the buffer, or switching modes drops it. On insert a short-lived Metal helper reads that audio through a pipe, then exits. No recording is saved. This second pass can change words and names. It leaves captions and the archive unchanged. If no new result is available Glance uses live text.
 
 **Recognition** uses full TinyASR decoding for all modes. Efficient uses one decoder thread. Fast uses three unless Low Power Mode is active. Restart listening after switching power sources. See [measured resource use](PERFORMANCE.md).
 
@@ -63,7 +67,7 @@ Turn on **Suggest repeated terms and learn from edits** to preselect Remember an
 2. Click the waveform in the menu bar. Choose **Preview** to see a sample without starting audio capture.
 3. Click the sliders, then **More → Audio & caption settings…**. Choose your language, translation and retention mode before starting.
 4. Press **⌥⌘G** or choose **Start listening**. Allow the required audio permissions when macOS asks.
-5. Click the sliders for your timeline or **Add live captions** for a separate caption window.
+5. Click the sliders for your library or **Add live captions** for a separate caption window.
 6. Press **⌥⌘G** again to stop. In Session mode, save the transcript before starting another session or quitting. Select encrypted history before recording to keep it across launches.
 
 If you see no speech after starting, check System Settings → Privacy & Security → Screen & System Audio Recording, then restart Glance. Some protected content may be unavailable. If the shortcut is taken, use the menu bar control.
@@ -119,7 +123,7 @@ The first build downloads pinned engine sources and builds the native libraries.
 
 The interactive [landing page](site) plays a nine-second [Spanish conversation](site/demo.mp3) synthesized with Kokoro. The Spanish captions and English translations are scripted for the demo. The Spanish smoke test also feeds this recording to the actual recognition and translation engines. Drag the waveform or use the arrow keys to revisit a phrase. The page never accesses your microphone or system audio.
 
-Run `make test-workspace` for encrypted history, date filtering, live text and timeline tests. Run `make test-overlay` in a graphical macOS session for caption, hover and resize checks. Run `make test-echo` for a synthetic echo test and `make test-model` with Qwen installed. After building the English test pack, `bash tests/route.sh` uses an isolated AppKit test editor and synthetic speech to exercise the global shortcut and menu. Set ELECTRON to an Electron executable for the second editor. Quit Glance first and leave focus with the test windows. The driver requires Accessibility access. Run `make test-site` with uv and Chrome installed for the web demo.
+Run `make test-workspace` for encrypted history, paging, summaries, live text and timeline tests. Run `make test-overlay` in a graphical macOS session for caption, hover and resize checks. Run `make test-echo` for a synthetic echo test and `make test-model` with Qwen installed. After building the English test pack, `bash tests/route.sh` uses an isolated AppKit test editor and synthetic speech to exercise the global shortcut and menu. Set ELECTRON to an Electron executable for the second editor. Quit Glance first and leave focus with the test windows. The driver requires Accessibility access. Run `make test-site` with uv and Chrome installed for the web demo.
 
 ## License
 

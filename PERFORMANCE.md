@@ -146,3 +146,18 @@ GLANCE_TEST_PAIR=1 /usr/bin/time -l "$app" --smoke build/fast.wav en
 ```
 
 Additional cases use `spanish.wav es`, `he.wav he` and `both.wav auto`. The Hebrew fixtures require the Carmit system voice. For the silence case concatenate the mono 16 kHz English fixture `en.wav`, 480,000 zero samples and the same fixture again in a WAV file. Compare standard output with `cmp`. The smoke CLI overrides apply only to testing.
+
+## English second pass in 0.13
+
+We compared the first six sorted utterances from each of five LibriSpeech test-clean speakers (1284, 1320, 1995, 2094 and 260) on one M4 Pro. Each recognizer received the same 235.66 seconds of speech in 30 individual 16 kHz files. EnglishTextNormalizer and word-level Levenshtein distance produced 621 reference words. Times include process startup. The long-file suite ran concurrently for part of this comparison.
+
+| Engine | Word errors | WER | Total wall time | Total CPU time | Median peak footprint |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Glance streaming recognizer, one thread, unpaced | 31 | 4.99% | 49.54 s | 48.25 s | 143.5 MiB |
+| Whisper Base English, chunks | 14 | 2.25% | 4.25 s | 1.98 s | 343.3 MiB |
+| Whisper Small English, chunks | 5 | 0.81% | 10.25 s | 4.71 s | 808.3 MiB |
+| ACFT Base English, trim | 14 | 2.25% | 2.64 s | 2.04 s | 343.3 MiB |
+
+[whisper.blood at 9d2bb14](https://github.com/Heman10x-NGU/whisper.blood/tree/9d2bb14a1a004902de43393d4eced2e2a5d3d0c3) also passed its five-file 6,825-word chunk suite. Small scored 2.30%, Base 3.08%, and ACFT Base trim 3.24%. Only Small is offered for optional re-recognition. Metal runs work on the GPU too, so CPU time cannot be used to infer energy consumption. Complete-file speed does not predict first caption latency. Read English speech does not measure overlapping voices, other languages, or personal vocabulary. One synthetic name was correct in the live engine and misspelled by all three Whisper variants.
+
+The upstream input test wrote the original four magic bytes to test an invalid file. The unmodified test passed 18/19. A local rerun with a genuinely invalid header passed 19/19. All 24 unit and 58 Metal cases passed using Blood 0.0.25. The Glance model test accepts GLANCE_WHISPER_TEST_MODEL and GLANCE_WHISPER_TEST_WAV for an optional English pipe check using a short 16 kHz PCM16 fixture mentioning Thursday and fifteen percent.

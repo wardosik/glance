@@ -815,11 +815,16 @@ static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user)
 static GlanceDelegate *host;
 
 @implementation GlanceDelegate
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
+    showWorkspace();
+    return NO;
+}
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     // AppKit can enter a nested run loop during termination. Never wait for
     // a Stopped event in the outer Blood loop in order to leave that loop.
     quitting = YES;
     disconnectForQuit();
+    configureWhisper(NO,NO,0);
     cancelInsertion();
     [expiry invalidate];
     gc_hide();
@@ -862,7 +867,7 @@ static GlanceDelegate *host;
         echo.state=reducePlaybackEcho() ? NSControlStateValueOn : NSControlStateValueOff;
         echo.toolTip=@"Use the system track to reduce speaker bleed without routing playback. Turn off for raw sound with headphones.";
     }
-    [menu addItemWithTitle:@"Settings…" action:@selector(openWorkspace:) keyEquivalent:@""].target = self;
+    [menu addItemWithTitle:@"Transcript library…" action:@selector(openWorkspace:) keyEquivalent:@""].target = self;
     [menu addItemWithTitle:@"Notch controls" action:@selector(openDashboard:) keyEquivalent:@""].target = self;
     [menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *quit = [menu addItemWithTitle:capturing ? @"Stop & Quit Glance" : @"Quit Glance"
@@ -957,6 +962,7 @@ uint64_t gc_open(void) {
         NSApp.delegate = host;
         [NSApp finishLaunching];
         item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+        quietKeychain();
         loadDictionary();
         prepareControls();
         NSLog(@"Insert at cursor · Accessibility %@",AXIsProcessTrusted() ? @"available" : @"permission required");
@@ -981,12 +987,19 @@ uint64_t gc_open(void) {
             }];
         if (item.button.window) [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidMoveNotification object:item.button.window
             queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){ if (!quitting) measureMenu(); }];
+        if ([NSBundle.mainBundle.bundlePath.pathExtension isEqual:@"app"] && ![args containsObject:@"--background"])
+            dispatch_async(dispatch_get_main_queue(),^{ if (!quitting) showWorkspace(); });
         return saved;
     }
 }
 
 uint64_t gc_now(void) { return NSProcessInfo.processInfo.systemUptime*1000; }
 
+void refreshWhisper(void) {
+    BOOL enabled=live && !finishing && [LanguageChoice.current.source isEqual:@"en"] &&
+        [NSUserDefaults.standardUserDefaults boolForKey:@"UseWhisper"] && whisperInstalled();
+    configureWhisper(enabled,bothInputs(),recallSeconds());
+}
 void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, uint64_t lang, bool showTranslation, uint64_t count, uint64_t review) {
     @autoreleasepool {
         BOOL changed = starting != preparing || live != recording;
@@ -999,6 +1012,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
         if ((live && !recording) || (bilingual && !showTranslation)) releaseTranslations();
         live = recording;
         if (changed) {
+            refreshWhisper();
             item.button.image = [NSImage imageWithSystemSymbolName:recording ? @"waveform.circle.fill" : @"waveform" accessibilityDescription:@"Glance"];
             item.button.contentTintColor = recording ? NSColor.systemIndigoColor : nil;
             item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? ([@"Glance · " stringByAppendingString:inputName()]) : @"Glance · Listening off · Right-click to quit";
@@ -1036,6 +1050,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
 
         if (finishing != stopping && stopping) {
             finishing = YES;
+            configureWhisper(NO,NO,0);
             item.button.toolTip = @"Glance · Listening off · Finishing text";
             item.button.contentTintColor = nil;
             gc_hide();
@@ -1097,7 +1112,7 @@ Event gc_next(void) {
                     }
                 }
                 if (action == Recall) { insertPID=[event[4] intValue]; insertFromPopover=[event[6] boolValue]; }
-                if (action == Clear) { cancelInsertion(); forgetSession(); resetSuggestions(); [island clearText]; resetDrafts(); }
+                if (action == Clear) { cancelInsertion(); refreshWhisper(); forgetSession(); resetSuggestions(); [island clearText]; resetDrafts(); }
                 if (action == Stopped || action == Failed) {
                     finishHistory();
                     noteActivity(action == Stopped ? @"Capture stopped" : @"Capture failed");
@@ -1174,7 +1189,13 @@ void gc_export(BYTES(bytes),bool save) {
 }
 
 void openInsertSettings(void) {
-    AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge id)kAXTrustedCheckOptionPrompt:@YES});
+    if (!AXIsProcessTrusted()) {
+        NSAlert *a=NSAlert.new;
+        a.messageText=@"Authorize this copy of Glance";
+        a.informativeText=[NSString stringWithFormat:@"If Glance is already on, the entry may belong to an older build. Remove Glance with −, then use + to add this copy and reopen it.\n\n%@\n\nUntil then, %@ copies recent speech for ⌘V.",NSBundle.mainBundle.bundlePath,recallShortcut()];
+        [a addButtonWithTitle:@"Open Settings"]; [a addButtonWithTitle:@"Cancel"];
+        if ([a runModal]!=NSAlertFirstButtonReturn) return;
+    }
     [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
 }
 void recallFromMenu(void) {
@@ -1254,6 +1275,12 @@ static void deliver(Insertion *target,NSString *text) {
     if ([target write:text]) offerCopy(nil,@"Sent to the focused editor.");
     else offerCopy(text,@"Field changed or unavailable. Copy instead.");
 }
+static void copyForPaste(NSPasteboard *pb, NSInteger before, NSString *words) {
+    if (pb.changeCount!=before) { offerCopy(words,@"Clipboard changed. Copy recent text?"); return; }
+    [pb prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
+    if ([pb setString:words forType:NSPasteboardTypeString]) offerCopy(nil,@"Copied. Press ⌘V to paste. Auto-insert is off.");
+    else offerCopy(words,@"Couldn’t copy recent speech.");
+}
 void gc_insert(BYTES(bytes),BYTES(request)) {
     @autoreleasepool {
         if (!live || finishing || quitting) return;
@@ -1265,24 +1292,40 @@ void gc_insert(BYTES(bytes),BYTES(request)) {
         NSString *text=string(bytes,bytesLen);
         NSData *body=requestLen ? [NSData dataWithBytes:request length:requestLen] : nil;
         NSUInteger generation=insertGeneration;
+        NSData *wav=snapshotWhisper();
         pid_t pid=insertPID;
         BOOL (^valid)(void)=^BOOL{ return live && !finishing && !quitting && generation==insertGeneration; };
         void (^resolve)(void)=^{
             [Insertion resolve:pid valid:valid done:^(Insertion *target) {
                 if (!valid()) return;
-                if (!target) {
-                    offerCopy(text,AXIsProcessTrusted() ? @"No editable cursor found. Copy recent text." : @"Allow Accessibility to insert at the cursor.");
+                BOOL copyOnly=!target && !AXIsProcessTrusted();
+                if (!copyOnly && !target) {
+                    offerCopy(text,@"No editable cursor found. Copy recent text.");
                     return;
                 }
-                if (!body) { deliver(target,text); return; }
-                offerCopy(nil,@"Cleaning insertion on this Mac…");
-                pendingCleanup=cleanSpeech(body,^(NSString *result) {
+                NSInteger before=copyOnly ? NSPasteboard.generalPasteboard.changeCount : 0;
+                void (^finish)(NSString *)=^(NSString *words) {
                     if (!valid()) return;
                     pendingCleanup=nil;
-                    NSString *safe=checkedCleanup(text,result);
-                    if (safe==text) noteActivity(@"Used original speech to preserve the words");
-                    deliver(target,safe);
-                });
+                    if (!copyOnly) { deliver(target,words); return; }
+                    copyForPaste(NSPasteboard.generalPasteboard,before,words);
+                };
+                if (wav) {
+                    offerCopy(nil,@"Rechecking English on this Mac…");
+                    pendingCleanup=transcribeEnglish(wav,^(NSString *result) {
+                        if (!valid()) return;
+                        if (!result.length) noteActivity(@"Whisper unavailable. Used live transcript");
+                        finish(result.length ? applyTerms(result) : text);
+                    });
+                } else if (body) {
+                    offerCopy(nil,@"Formatting inserted text on this Mac…");
+                    pendingCleanup=cleanSpeech(body,^(NSString *result) {
+                        if (!valid()) return;
+                        NSString *safe=checkedCleanup(text,result);
+                        if (safe==text) noteActivity(@"Used original speech to preserve the words");
+                        finish(safe);
+                    });
+                } else finish(text);
             }];
         };
         if (insertFromPopover && pid>0 && pid!=getpid()) {

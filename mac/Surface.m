@@ -340,14 +340,14 @@ static NSBezierPath *notchPath(NSRect bounds) {
     [_dwell invalidate];
     _entry=[self pointerLocation];
     __weak RestingNotch *weak=self;
-    _dwell=[NSTimer scheduledTimerWithTimeInterval:.25 repeats:NO block:^(NSTimer *timer){
+    _dwell=[NSTimer scheduledTimerWithTimeInterval:.085 repeats:NO block:^(NSTimer *timer){
         RestingNotch *view=weak;
         if (!view || timer!=view->_dwell) return;
         view->_dwell=nil;
         if (!view.expanded || !view.listening || view->_resizing || view->_pinned) return;
         NSPoint p=[view pointerLocation];
         if (!NSPointInRect(p,view.window.frame)) return;
-        if (hypot(p.x-view->_entry.x,p.y-view->_entry.y)>18) { [view mouseEntered:event]; return; }
+        if (hypot(p.x-view->_entry.x,p.y-view->_entry.y)>9) { [view mouseEntered:event]; return; }
         view->_hovering=YES;
         [view expand:YES animated:NO];
     }];

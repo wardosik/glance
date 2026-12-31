@@ -100,8 +100,13 @@ test-echo: build/libspeexdsp.a
 	build/echo-test
 
 .PHONY: test-model
-test-model: $(POLISH)
+test-model: $(POLISH) $(APP)/Contents/Helpers/GlanceWhisper
 	mkdir -p build/model.app/Contents/Helpers build/model.app/Contents/MacOS
-	cp $(POLISH) build/model.app/Contents/Helpers/
-	clang -Wall -Werror -O2 -fobjc-arc -Imac tests/model.m -framework AppKit -o build/model.app/Contents/MacOS/model
+	cp $(POLISH) $(WHISPER) build/model.app/Contents/Helpers/
+	clang -Wall -Werror -O2 -fobjc-arc -DGLANCE_MODEL_TEST -Imac tests/model.m -framework AppKit -o build/model.app/Contents/MacOS/model
 	build/model.app/Contents/MacOS/model
+
+WHISPER := $(APP)/Contents/Helpers/GlanceWhisper
+$(WHISPER): scripts/whisper.sh
+	bash scripts/whisper.sh $@
+$(APP)/Contents/_CodeSignature/CodeResources: $(WHISPER)

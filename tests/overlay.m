@@ -332,6 +332,13 @@ int main() {
             NSCAssert(speechPack(source).length,@"Every source maps to a pack");
             if (![source isEqual:@"en"]) NSCAssert(translationRoute(source,@"en").count == 1,@"Every source can translate to English");
         }
+        NSPasteboard *sandbox=[NSPasteboard pasteboardWithUniqueName];
+        NSInteger before=sandbox.changeCount;
+        copyForPaste(sandbox,before,@"Recent speech");
+        NSCAssert([[sandbox stringForType:NSPasteboardTypeString] isEqual:@"Recent speech"],@"Denied permission offers paste");
+        copyForPaste(sandbox,before,@"Overwritten");
+        NSCAssert([[sandbox stringForType:NSPasteboardTypeString] isEqual:@"Recent speech"],@"Delayed cleanup cannot clobber newer text");
+        [sandbox releaseGlobally]; cancelInsertion();
         prepareControls();
         NSCAssert(!captions && controls.compact,@"Dashboard first");
         NSCAssert(controls.sourceMenu.segmentCount == 3 && controls.engine.numberOfItems == 2,@"Input and recognition choices");
@@ -474,7 +481,7 @@ int main() {
         for (NSUInteger i=0;i<dialogue.count;i++) [island commitText:dialogue[i] microphone:i%2];
         testNotchPointer=NSMakePoint(NSMidX(compactPanel.frame),NSMidY(compactPanel.frame));
         [island mouseEntered:NSEvent.new];
-        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.12]];
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.025]];
         NSCAssert(NSHeight(compactPanel.frame)==island.menuHeight,@"Fast flyby stays compact");
         [island mouseExited:NSEvent.new];
         [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.17]];
@@ -486,9 +493,9 @@ int main() {
         testNotchPointer=NSMakePoint(NSMidX(compactPanel.frame),NSMidY(compactPanel.frame));
         [island mouseEntered:NSEvent.new];
         testNotchPointer.x+=45;
-        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.29]];
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.115]];
         NSCAssert(NSHeight(compactPanel.frame)==island.menuHeight,@"Moving across the notch restarts dwell");
-        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.29]];
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.115]];
         NSCAssert(NSHeight(compactPanel.frame)==island.menuHeight+66,@"Hover after dwell");
         NSTextView *scrollText=[island valueForKey:@"history"];
         NSCAssert([scrollText.string componentsSeparatedByString:longLine].count==2,@"One copy of long final");

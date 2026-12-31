@@ -175,6 +175,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
 }
 
 - (void)feed:(const float *)pcm count:(NSUInteger)n {
+    feedWhisper(pcm,n,modelOwner!=nil);
     // Only skip sustained digital silence, never threshold quiet speech.
     // Allow the longest end-of-turn timeout (three seconds) plus margin.
     if (n && !pcm[0]) {

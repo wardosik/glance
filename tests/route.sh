@@ -76,7 +76,9 @@ cat >>mac/Controls.m <<'CODE'
 void pressMenuInsert(void) { [controls.recallLabel performClick:nil]; }
 CODE
 blood build --release -o build/route-test
-sed -e 's/build\/insert-test/build\/route-test/' -e 's/driver.terminationStatus == 0 \&\& stages == 7/driver.terminationStatus == 0 \&\& field.string == "Microphone only. Live words.Microphone only. Live words."/' -e 's/AppKit insertion, focus and secure field checks passed/Option-1 and Insert last passed in AppKit/' ../../tests/native-editor.swift >route.swift
+# Model a foreground editor. macOS can activate another app instead of
+# restoring a background accessory when the transient popover closes.
+sed -e 's/setActivationPolicy(.accessory)/setActivationPolicy(.regular)/' -e 's/build\/insert-test/build\/route-test/' -e 's/driver.terminationStatus == 0 \&\& stages == 7/driver.terminationStatus == 0 \&\& field.string == "Microphone only. Live words.Microphone only. Live words."/' -e 's/AppKit insertion, focus and secure field checks passed/Option-1 and Insert last passed in AppKit/' ../../tests/native-editor.swift >route.swift
 swift route.swift
 if [[ -n "${ELECTRON:-}" ]]; then
     sed -e 's|build/insert-test|build/route-test|' -e 's/assert.equal(checked,7)/assert.equal(await js("d.textContent"),"Microphone only. Live words.Microphone only. Live words.")\n  assert.equal(await js("submits"),0)/' -e 's/Electron insertion, focus, secure field and no-submit checks passed/Electron Option-1 and Insert last passed/' ../../tests/editor.cjs >route.cjs
