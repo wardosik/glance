@@ -5,6 +5,7 @@ static const CGFloat shoulder = 12;
 @property BOOL docked, revealMenu, floating;
 @property BOOL reviewing, showHint, actionsVisible;
 @property uint64_t secondsBehind;
+@property CGFloat tileAlpha;
 @property CGFloat menuHeight, cameraWidth;
 @property(copy) NSString *mode, *languages;
 @end

@@ -103,6 +103,7 @@ static void testPhrases(void) {
     NSCAssert([captionPhrases(launch) isEqual:@"We originally planned to launch on Monday,\nbut the client asked us to postpone it until Thursday."],@"Break at the clause");
     NSCAssert([captionPhrases(@"Dr. Jones agreed. We waited.") isEqual:@"Dr. Jones agreed.\nWe waited."],@"Abbreviation");
     NSCAssert([captionPhrases(@"תכננו להשיק ביום שני, אבל הלקוח ביקש לדחות.") isEqual:@"תכננו להשיק ביום שני,\nאבל הלקוח ביקש לדחות."],@"Hebrew clause");
+    NSCAssert([captionPhrases(@"Yo quería salir esta mañana pero no pude.") containsString:@"\npero"],@"Spanish clause");
     double end = 0;
     NSDictionary *breath = @{@"words":@[@{@"text":@"We can wait",@"start":@0.0,@"end":@1.0},
                                         @{@"text":@"just a minute",@"start":@1.5,@"end":@2.0}]};
@@ -160,23 +161,22 @@ static void testFastSpeech(void) {
     for (NSUInteger layout = 0; layout < 4; layout++) {
         gc_show(UTF8(a),UTF8(@""),layout,true,0,stamp,false,300,false);
         NSRect frame = panel.frame, first = original.superview.frame, second = translation.superview.frame;
-        NSCAssert(advance.valid && !timeout,@"No silence timeout while another phrase is queued");
-        [advance fire];
-        NSCAssert([events.lastObject[0] integerValue] == AdvancePhrase,@"One-shot timer advances");
-        [events removeAllObjects];
-        gc_show(UTF8(a),UTF8(he),layout,true,0,stamp,false,500,false);
+        NSCAssert(timeout.valid,@"Only silence can dismiss the newest result");
+        NSTimer *deadline = timeout;
+        gc_show(UTF8(a),UTF8(he),layout,true,0,stamp,false,300,false);
+        NSCAssert(timeout == deadline,@"Translation does not extend silence");
         NSCAssert(NSEqualRects(panel.frame,frame) && NSEqualRects(original.superview.frame,first),@"No translation reflow");
         gc_show(UTF8(b),UTF8(@""),layout,true,1,stamp+3500,false,0,false);
-        NSCAssert(!advance && [original.stringValue isEqual:b] && !translation.stringValue.length,@"A fresh pair");
+        NSCAssert([original.stringValue isEqual:b] && !translation.stringValue.length,@"A fresh pair");
         NSCAssert(NSEqualRects(panel.frame,frame) && NSEqualRects(translation.superview.frame,second),@"Stable lanes");
-        NSCAssert(panel.scrollEnabled == (layout == 3) && panel.ignoresMouseEvents == (layout!=3),@"Only the floating window takes scroll");
+        NSCAssert(!panel.scrollEnabled && panel.ignoresMouseEvents == (layout!=3),@"Scrolling cannot pause live captions");
         if (layout==3) {
             sendTick(1);
-            NSCAssert(events.count==1 && [events[0][0] integerValue]==PreviousCaption,@"Previous phrase");
+            NSCAssert(!events.count,@"Wheel ignored while live");
             [events removeAllObjects];
         }
         gc_show(UTF8(a),UTF8(he),layout,true,0,stamp,true,0,false);
-        NSCAssert(!advance && !timeout && ![body.layer animationForKey:@"phrase"],@"Manual review holds still");
+        NSCAssert(!timeout && ![body.layer animationForKey:@"phrase"],@"Manual review holds still");
         NSCAssert(NSEqualRects(panel.frame,frame) && [original.stringValue isEqual:a] && [translation.stringValue isEqual:he],@"Review both lanes in place");
         if (layout==3) {
             sendTick(-1);
@@ -189,6 +189,51 @@ static void testFastSpeech(void) {
         NSCAssert(original.alignment == NSTextAlignmentRight && !translation.stringValue.length,@"Hebrew source");
         gc_hide();
     }
+}
+
+static void testToolbar(void) {
+    [events removeAllObjects];
+    NSString *phrase = @"We’ve approved the new design. Send the final version to Maya by noon.";
+    gc_show(UTF8(phrase),UTF8(@""),1,false,1,100,false,150,false);
+    NSCAssert(panel.ignoresMouseEvents && hover.valid && !tools.visible,@"Pinned captions pass through");
+    updateHover(NSMakePoint(NSMidX(panel.frame),NSMidY(panel.frame)));
+    NSCAssert(tools.visible && NSMinY(tools.frame)>=NSMaxY(panel.frame),@"Hover tools never obscure subtitles");
+    for (NSButton *button in buttons) NSCAssert(button.image && button.toolTip.length,@"Labeled controls");
+    snap(tools.contentView,@"build/toolbar.png");
+    snap(surface,@"build/subtitles.png");
+    updateHover(NSMakePoint(NSMidX(tools.frame),NSMidY(tools.frame)));
+    NSCAssert(tools.visible,@"Can move from caption to controls");
+    NSInteger oldSize = original.font.pointSize;
+    [buttons[1] performClick:nil];
+    NSCAssert(original.font.pointSize == oldSize+1,@"Larger");
+    [buttons[0] performClick:nil];
+    NSCAssert(original.font.pointSize == oldSize,@"Smaller");
+    CGFloat oldAlpha = surface.tileAlpha;
+    if (buttons[2].enabled) {
+        [buttons[2] performClick:nil];
+        NSCAssert(surface.tileAlpha != oldAlpha && panel.alphaValue==1,@"Only background changes");
+        [buttons[2] performClick:nil];
+        [buttons[2] performClick:nil];
+    }
+    updateHover(NSZeroPoint);
+    NSCAssert(!tools.visible,@"Leave to dismiss");
+    setType(24);
+    NSString *longLine = [phrase stringByAppendingString:phrase];
+    gc_show(UTF8(longLine),UTF8(@""),2,false,2,220,false,250,false);
+    NSCAssert([original.stringValue hasPrefix:@"…"] && [original.stringValue hasSuffix:@"by noon."],@"Latest words visible");
+    NSCAssert(NSMaxY(panel.frame)<=NSMaxY(panel.screen.visibleFrame)-100,@"Top clear of tab bar");
+    NSCAssert(ceil([original.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(original.frame),CGFLOAT_MAX)].height)
+              <= primaryHeight,@"Two-line limit");
+    setType(oldSize);
+    [buttons[5] performClick:nil];
+    NSCAssert(live && !captions && !panel.visible && !tools.visible && !hover && !timeout,@"Immediate close leaves capture on");
+    toggleCaptions();
+    gc_show(UTF8(phrase),UTF8(@""),1,false,3,320,true,0,false);
+    post(Partial,0,@"queued draft");
+    [buttons[4] performClick:nil];
+    NSCAssert([events.firstObject[0] integerValue]==Toggle && !panel.visible && !hover,@"Stop preempts drafts while paused");
+    [events removeAllObjects];
+    gc_hide();
 }
 
 int main() {
@@ -330,6 +375,7 @@ int main() {
         [compactPanel orderOut:nil];
         testWordIntervals();
         testFastSpeech();
+        testToolbar();
         [choice chooseSource:@"en"];
         choice.target = @"he";
         for (NSUInteger layout = 0; layout < 4; layout++) {

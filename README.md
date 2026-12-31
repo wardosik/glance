@@ -9,7 +9,7 @@ Glance runs on Apple silicon Macs with macOS 15 or later. Build the [active bran
 
 Save any open transcript and quit the previous copy before switching.
 
-**Start and stop.** Choose System audio, Microphone or System + microphone while stopped. Press **⌥⌘G** to start and again to stop. Recording is off at launch. System audio includes notifications. Use headphones in dual mode to avoid the microphone picking up playback. The two recognition streams share model weights but have separate audio buffers and decoding state. Input labels identify the audio source, not a verified speaker. Both tracks use the same language selection. Use capture only where everyone has agreed.
+**Start and stop.** Click the waveform and choose **Audio input** while stopped. Choose **Microphone** or **System + microphone** and allow the macOS prompt. If access was denied, choose **Open Microphone Settings** and enable Glance. Selecting an input never starts recording. Choose **System audio** to keep the microphone off. Press **⌥⌘G** to start and again to stop. Recording is off at launch. System audio includes notifications. Use headphones in dual mode to avoid the microphone picking up playback. The two recognition streams share model weights but have separate audio buffers and decoding state. Input labels identify the audio source, not a verified speaker. Both tracks use the same language selection. Use capture only where everyone has agreed.
 
 **Dashboard.** Nothing covers the screen when idle. Listening shows a 48 × 2 point mint line below the camera. It passes clicks and scrolls through and never expands on hover or speech. Right-click the menu bar waveform or choose the dashboard icon beside the settings sliders to open the two-line preview and controls. Press Escape, click the background or choose an action to dismiss it. The preview tags microphone and computer audio separately and clears after silence. The design draws on [the Drop Notch demo](https://x.com/0xashtonx/status/2113279725795684745) and [Hex](https://github.com/anomalyco/hex).
 
@@ -63,13 +63,13 @@ The first download contacts Hugging Face for the selected model files. Audio and
 
 ### Reading live captions
 
-Glance splits speech at punctuation, pauses and word boundaries. The panel reserves two lines per language. Each caption gets 1.5 to 3.5 seconds of reading time when another is waiting. A translation gets its reading time when it appears on screen.
+Live captions follow the newest partial or final result. Glance segments speech at punctuation, pauses and word boundaries. Each language has two lines. Long phrases roll forward at your selected size. Short adjacent phrases can share context on one input when translation is off. The transcript keeps each finalized phrase. Translations can arrive later and stay with the matching source. Recognition can still revise words after you pause a video. Captions hide after 2.4 seconds without changed speech.
 
-During continuous speech, Glance aims to show the next waiting phrase within two seconds of recognizing it. If the queue falls behind, two short, finalized phrases can share one caption when both translations are ready. They stay separate in the transcript and scroll history. Reading time takes priority, so very fast speech can still build up a delay.
+Hover over the caption to reveal the controls. The two **A** buttons adjust type from 12 to 24 points. The half-filled circle cycles background opacity through 94%, 70% and 40%. Reduce Transparency keeps the background opaque. The **×** hides captions while listening continues. The **red square** or **⌥⌘G** stops listening. The caption closes immediately while the worker finishes any captured audio for the transcript.
 
-In Floating mode each scroll gesture steps through phrases. With captions enabled, tap **⌥⌘B** or choose **Pause reading** in expanded settings and use the arrows to review. Tap again to resume or hold the shortcut for a quick pause. The dashboard keeps following speech.
+To review, press pause on the strip, tap **⌥⌘B** or choose **Pause reading** in settings. Use the arrows or scroll in Floating mode while paused. Press the live button or tap the shortcut again to jump to the newest phrase. Holding the shortcut pauses temporarily. The dashboard keeps following speech.
 
-New words brighten over 120 ms. Corrections stay at full contrast. Enable **Reduce Motion** in macOS Accessibility settings to see each update at full contrast immediately.
+New words brighten over 80 ms. Enable **Reduce Motion** in macOS Accessibility settings for immediate full contrast. For the shortest start delay, select the spoken language directly. Auto listens to the start of each turn to identify its language.
 
 ### Placement
 
@@ -78,7 +78,7 @@ New words brighten over 120 ms. Corrections stay at full contrast. Enable **Redu
 
 ### Privacy and limitations
 
-Listening starts off. Glance keeps temporary audio buffers in memory and discards them as it processes them. By default it retains the transcript until you clear it, successfully start another session or quit. If startup fails or you cancel during **Starting…**, the previous transcript stays available. Saving history across sessions requires opting in to Encrypted mode. Copy sends text to the system clipboard and Save writes a file you select. The caption window can be visible during screen sharing.
+Listening starts off. Glance keeps temporary audio buffers in memory and discards them as it processes them. By default it retains the transcript until you clear it, successfully start another session or quit. If startup fails or you cancel during **Starting…**, the previous transcript stays available. Saving history across sessions requires opting in to Encrypted mode. Glance’s Copy buttons request a Mac-only clipboard to avoid Universal Clipboard sync. Local clipboard managers can still read copies. Save writes a file you select. The caption window can be visible during screen sharing.
 
 This is an early version. Automatic language selection works best with distinct pauses. It can miss short turns, overlapping speakers and mid-sentence switches. Partial words and numbers may change. Translation waits for a repeated phrase or a final transcript, so it can lag behind the speaker. Expect errors with accents, jargon and names. If contributing, please use synthetic or consented samples without sensitive information.
 

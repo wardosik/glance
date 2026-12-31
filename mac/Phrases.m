@@ -20,8 +20,11 @@ NSString *captionPhrases(NSString *speech) {
     static NSDictionary *attributes;
     if (!joins) {
         joins = [NSSet setWithArray:@[@"but",@"because",@"although",@"unless",@"while",@"whereas",@"however",
+            @"pero",@"porque",@"aunque",@"mientras",@"mais",@"parce",@"pourtant",@"cependant",
+            @"लेकिन",@"क्योंकि",@"मगर",@"لكن",@"ولكن",@"لأن",
             @"אבל",@"כי",@"כשאנחנו",@"למרות",@"אלא",@"כדי",@"ואז",@"לכן",@"בגלל"]];
         weak = [NSSet setWithArray:@[@"and",@"so",@"if",@"when",@"which",@"that",@"then",@"or",
+            @"y",@"cuando",@"entonces",@"et",@"puis",@"quand",@"और",@"अगर",@"ثم",@"إذا",
             @"אם",@"או",@"וגם",@"לפני",@"אחרי",@"אז"]];
         attributes = @{NSFontAttributeName:[NSFont systemFontOfSize:19 weight:NSFontWeightMedium]};
     }
@@ -60,7 +63,7 @@ NSString *captionPhrases(NSString *speech) {
             NSString *prev = words.lastObject, *lower = word.lowercaseString;
             CGFloat width = [word sizeWithAttributes:attributes].width;
             BOOL wrap = line && line + space + width > lineWidth;
-            BOOL comma = [prev hasSuffix:@","] || [prev hasSuffix:@":"] || [prev hasSuffix:@"—"];
+            BOOL comma = [prev hasSuffix:@","] || [prev hasSuffix:@"،"] || [prev hasSuffix:@":"] || [prev hasSuffix:@"—"];
             BOOL clause = words.count >= 3 && (pause || (comma && (words.count >= 5 ||
                           [joins containsObject:lower] || [weak containsObject:lower])) ||
                           (words.count >= 5 && [joins containsObject:lower]) ||

@@ -36,7 +36,7 @@ static NSBezierPath *notchPath(NSRect bounds) {
     if (!_docked) {
         NSBezierPath *tile = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect,0.5,0.5)
                                                          xRadius:14 yRadius:14];
-        CGFloat opacity = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency ? 1 : 0.96;
+        CGFloat opacity = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency ? 1 : (_tileAlpha ?: .94);
         [[NSColor colorWithSRGBRed:0.05 green:0.05 blue:0.065 alpha:opacity] setFill];
         [tile fill];
         [[NSColor colorWithWhite:1 alpha:0.17] setStroke];

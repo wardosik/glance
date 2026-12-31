@@ -15,6 +15,10 @@
 static NSURLSessionDataTask *request(NSString *route, NSData *data, void (^done)(NSDictionary *)) {
     NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.URLCache = nil;
+    config.HTTPCookieStorage = nil;
+    config.HTTPShouldSetCookies = NO;
+    config.URLCredentialStorage = nil;
+    config.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     config.connectionProxyDictionary = @{};
     config.timeoutIntervalForResource = data ? 30 : 3;
     NSURLSession *client = [NSURLSession sessionWithConfiguration:config delegate:LocalOnly.new delegateQueue:nil];

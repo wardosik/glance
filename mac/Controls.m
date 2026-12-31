@@ -3,6 +3,36 @@
 #import "Languages.h"
 #import <QuartzCore/QuartzCore.h>
 
+// One prompt for both choosing an input and starting with a saved choice.
+// Permission alone never starts listening.
+void requestMicrophone(void (^done)(BOOL)) {
+    static NSMutableArray *waiting;
+    if (waiting) { if (done) [waiting addObject:[done copy]]; return; }
+    AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+    if (status == AVAuthorizationStatusAuthorized) { if (done) done(YES); return; }
+    if (status == AVAuthorizationStatusNotDetermined) {
+        waiting = NSMutableArray.array;
+        if (done) [waiting addObject:[done copy]];
+        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NSArray *callbacks = waiting;
+                waiting = nil;
+                for (void (^callback)(BOOL) in callbacks) callback(granted);
+                if (!granted && useMicrophone()) requestMicrophone(nil);
+            });
+        }];
+        return;
+    }
+    if (done) done(NO);
+    NSAlert *alert = NSAlert.new;
+    alert.messageText = @"Enable the microphone for Glance";
+    alert.informativeText = @"Turn on Glance in Privacy & Security → Microphone, then start listening. You can also choose System audio to leave the microphone off.";
+    [alert addButtonWithTitle:@"Open Microphone Settings"];
+    [alert addButtonWithTitle:@"Cancel"];
+    if ([alert runModal] == NSAlertFirstButtonReturn)
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"]];
+}
+
 static NSColor *rgb(unsigned c) {
     return [NSColor colorWithSRGBRed:((c>>16)&255)/255. green:((c>>8)&255)/255. blue:(c&255)/255. alpha:1];
 }
@@ -373,6 +403,7 @@ static NSPopover *popover;
 }
 - (void)changeInput:(NSPopUpButton *)sender {
     [NSUserDefaults.standardUserDefaults setInteger:sender.indexOfSelectedItem forKey:@"Microphone"];
+    if (useMicrophone()) requestMicrophone(nil);
     refreshDashboard();
     _idleNote = [inputName() stringByAppendingString:@" · On device"];
     [self refreshDownload];

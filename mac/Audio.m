@@ -186,13 +186,11 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
             if (!self->running) return;
             if (!self->decoder || (dual && !self->secondary->decoder)) { [self end:@"Couldn’t load the language pack. Choose the language again to retry the download."]; return; }
             if (useMicrophone()) {
-                [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        if (!self->running) return;
-                        if (granted) [(self->secondary ?: self) startMicrophone];
-                        else [self end:@"Allow Glance under Privacy & Security → Microphone to dictate."];
-                    });
-                }];
+                requestMicrophone(^(BOOL granted) {
+                    if (!self->running) return;
+                    if (granted) [(self->secondary ?: self) startMicrophone];
+                    else [self end:nil];
+                });
                 return;
             }
             OSStatus status = [self connect];

@@ -1,5 +1,23 @@
 # Glance workspace measurements
 
+## Live captions 0.8.2
+
+Live display follows the latest recognition result without the previous 1.5–3.5 second wait per phrase. Tests cover bursts, revisions, late translations, manual review, hover controls, size, opacity, stop priority, close and silence.
+
+I fed 9.785 seconds of fast English to TinyASR in 20 ms blocks at playback speed. Each row is one run on this Mac without translation or an LLM. The paired test feeds the same clip to two decoders sharing weights. Each run produced 27 partials on the first channel and identical final text.
+
+| Configuration | First draft | Largest feed overrun | CPU seconds | Peak physical memory |
+| --- | ---: | ---: | ---: | ---: |
+| Fast, one input | 673 ms | 106 ms | 4.05 | 141 MiB |
+| Battery, one input | 661 ms | 126 ms | 2.08 | 137 MiB |
+| Fast, two simulated inputs | 671 ms | 136 ms | 6.05 | 155 MiB |
+
+First draft measures time from playback start after model loading to the first nonempty recognition callback, with 640 ms of audio consumed. Overrun measures how late the calls to feed all active decoders finished against the playback clock. Neither measurement includes microphone capture or screen rendering. CPU time and memory cover the whole command. These short samples cannot predict a whole meeting’s energy use.
+
+To repeat with a 16 kHz mono WAV, set GLANCE_TEST_REALTIME=1 and GLANCE_TEST_THREADS=3 for --smoke, using 1 for Battery. Add GLANCE_TEST_PAIR=1 to simulate dual input. GLANCE_TEST_TIMING=1 reports audio position without pacing. The CLI prints recognized text to standard output, so use non-sensitive fixtures.
+
+The three English inputs listed under 0.8.0 produced byte-identical final CLI output on 0.8.1 and 0.8.2. This checks for regressions on those samples only.
+
 ## Listening indicator 0.8.1
 
 The overlay test checks that Glance has no idle overlay, listening uses a 48 × 2 point shadowless line and the collapsed panel ignores mouse events and cannot take keyboard focus. Speech and caption toggles leave the dashboard collapsed. The earlier dimensions below apply to 0.8.0.

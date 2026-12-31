@@ -38,7 +38,7 @@
     NSMutableAttributedString *frame = nil;
     if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
         for (NSUInteger i = 0; i < _ranges.count; ++i) {
-            double t = (now - _starts[i].doubleValue) / .120;
+            double t = (now - _starts[i].doubleValue) / .080;
             if (t >= 1) continue;
             if (!frame) frame = _base.mutableCopy;
             double alpha = 1 - .22 * pow(1 - MAX(0, t), 3);

@@ -12,7 +12,7 @@ priv extern service Mac {
     fn payload_size() -> u64 = "gc_payload_size"
     fn read(mut bytes: [u8]) -> u64 = "gc_read"
     fn status(active: bool, starting: bool, stopping: bool, pos: u64, lang: u64, translate: bool, lines: u64, review: u64) = "gc_status"
-    fn show(text: [u8], second: [u8], position: u64, dual: bool, cursor: u64, seen: u64, paused: bool, delay: u64, microphone: bool) = "gc_show"
+    fn show(text: [u8], second: [u8], position: u64, dual: bool, cursor: u64, seen: u64, paused: bool, speech: u64, microphone: bool) = "gc_show"
     fn preview(position: u64, language: u64, translate: bool, play: bool) = "gc_preview"
     fn hide() = "gc_hide"
     fn start(lang: u64) = "gc_start"
@@ -44,10 +44,10 @@ priv fn display(mut s: Session) needs { Mac } {
         Mac.show(s.held.text, he, s.position, s.translate, s.cursor, s.held.seen, true, 0, s.held.microphone)
     } else if !s.visible || s.lines.is_empty() { Mac.hide() }
     else {
-        let delay = pace(mut s, Mac.now())
-        let row = current_line(s)
+        follow_live(mut s, Mac.now())
+        let row = live_line(s)
         let he = if s.translate { row.translation.clone() } else { "" }
-        Mac.show(row.text, he, s.position, s.translate, s.cursor, row.seen, false, delay, row.microphone)
+        Mac.show(row.text, he, s.position, s.translate, s.cursor, row.seen, false, s.last_speech, row.microphone)
     }
 }
 
@@ -113,8 +113,6 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         if s.translate && (((s.visible || s.reviewing) && row == s.cursor + 1) || (s.reviewing && s.held.id == e.arg)) {
             display(mut s)
         }
-    } else if e.kind == 23 && s.listening && s.visible && !s.reviewing {
-        display(mut s)
     } else if e.kind == 25 && s.listening && !s.stopping && s.scroll_review {
         leave_review(mut s, e.arg, Mac.now())
         display(mut s)

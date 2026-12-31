@@ -463,7 +463,7 @@ static Workspace *workspace;
 - (void)copyBrief {
     NSString *brief = agentBrief(_prompt.stringValue,[self context]);
     noteActivity(@"Agent brief copied to clipboard");
-    [NSPasteboard.generalPasteboard clearContents];
+    [NSPasteboard.generalPasteboard prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
     if ([NSPasteboard.generalPasteboard setString:brief forType:NSPasteboardTypeString])
         _status.stringValue = @"Question and transcript copied. Paste them into your agent to continue.";
 }
@@ -545,7 +545,7 @@ static Workspace *workspace;
         [result addButtonWithTitle:@"Copy answer"];
         [result beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
             if (response==NSAlertSecondButtonReturn) {
-                [NSPasteboard.generalPasteboard clearContents];
+                [NSPasteboard.generalPasteboard prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
                 [NSPasteboard.generalPasteboard setString:answer forType:NSPasteboardTypeString];
             }
         }];

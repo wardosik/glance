@@ -5,7 +5,7 @@
 typedef NS_ENUM(uint64_t, Action) {
     Quit, Toggle, Position, Language, Translate, Preview, CopyText, SaveText, Clear,
     Partial, Final, Translated, Stopped, Failed, Hide, TranslationFailed,
-    AudioReady, LookBack, ReturnToLive, PreviousCaption = 21, NextCaption, AdvancePhrase, FinalWithTail,
+    AudioReady, LookBack, ReturnToLive, PreviousCaption = 21, NextCaption, FinalWithTail = 24,
     ReviewExpired, Recall, ExpireHistory, CopyRecent
 };
 void post(Action action, uint64_t arg, NSString *text);
@@ -19,6 +19,7 @@ static inline NSString *inputName(void) {
     return bothInputs() ? @"System + mic" : useMicrophone() ? @"Microphone" : @"System audio";
 }
 void releaseTranslations(void);
+void requestMicrophone(void (^done)(BOOL));
 void gc_stop(void);
 void gc_start(uint64_t lang);
 BOOL languagesReady(void);

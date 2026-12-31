@@ -16,7 +16,8 @@ static NSStatusItem *item;
 static CaptionPanel *panel, *compactPanel;
 static RestingNotch *island;
 static BOOL captions, micLine;
-static NSTimer *advance;
+static uint64_t lastSpeech;
+uint64_t gc_now(void);
 static uint64_t displayedIndex;
 static BOOL hasPhrase;
 
@@ -56,7 +57,11 @@ void post(Action action, uint64_t arg, NSString *text) {
     NSCAssert(NSThread.isMainThread, @"Main thread required");
     if (action == Partial && [events.lastObject[1] unsignedLongLongValue] == arg && [events.lastObject.firstObject unsignedLongLongValue] == Partial)
         [events removeLastObject];
-    [events addObject:@[@(action),@(arg),text ?: @""]];
+    NSArray *event = @[@(action),@(arg),text ?: @""];
+    if (action == Toggle && (live || starting)) {
+        if (finishing || [events.firstObject[0] integerValue] == Toggle) return;
+        [events insertObject:event atIndex:0];
+    } else [events addObject:event];
     if (events.count == 1)
         [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
             modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
@@ -88,6 +93,143 @@ static NSView *viewport(NSTextField *field) {
     return clip;
 }
 
+static NSPanel *tools;
+static NSTimer *hover;
+static NSString *rawLine, *rawTarget;
+static BOOL lastDual;
+static NSUInteger lastLayout;
+static NSArray<NSButton *> *buttons;
+static NSTextField *sizeValue;
+static void render(NSString *, NSString *, BOOL, NSUInteger, BOOL);
+static void hideCaptionWindow(void);
+
+static void setType(NSInteger points) {
+    [speechStream reset];
+    [translationStream reset];
+    original.font = [NSFont systemFontOfSize:points weight:NSFontWeightMedium];
+    translation.font = [NSFont systemFontOfSize:MAX(12,points-1) weight:NSFontWeightMedium];
+    primaryHeight = sampleHeight(original,@"A\nA");
+    secondaryHeight = sampleHeight(translation,@"א\nא");
+    sourceFlow = [[CaptionFlow alloc] initWithField:original];
+    targetFlow = [[CaptionFlow alloc] initWithField:translation];
+    sizeValue.stringValue = @(points).stringValue;
+    buttons[0].enabled = points > 12;
+    buttons[1].enabled = points < 24;
+}
+
+// A separate non-activating strip keeps pinned captions click-through.
+// No event monitor or Accessibility permission is needed for hover.
+@interface CaptionTools : NSView
+@end
+@implementation CaptionTools
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (void)choose:(NSButton *)button {
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    switch (button.tag) {
+        case 0: case 1: {
+            NSInteger points = original.font.pointSize + (button.tag ? 1 : -1);
+            setType(MAX(12,MIN(24,points)));
+            [prefs setInteger:original.font.pointSize forKey:@"CaptionSize"];
+            render(rawLine,rawTarget,NO,lastLayout,lastDual);
+            break;
+        }
+        case 2:
+            surface.tileAlpha = surface.tileAlpha > .8 ? .70 : surface.tileAlpha > .50 ? .40 : .94;
+            [prefs setDouble:surface.tileAlpha forKey:@"CaptionOpacity"];
+            surface.needsDisplay = YES;
+            break;
+        case 3: post(reading ? ReturnToLive : LookBack,0,nil); break;
+        case 4:
+            hideCaptionWindow();
+            post(Toggle,0,nil);
+            break;
+        case 5:
+            if (live && captions) toggleCaptions();
+            else { hideCaptionWindow(); post(Hide,0,nil); }
+            break;
+    }
+}
+@end
+
+static void prepareTools(void) {
+    tools = [[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,220,34)
+        styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO];
+    tools.level = panel.level+1;
+    tools.collectionBehavior = panel.collectionBehavior;
+    tools.backgroundColor = NSColor.clearColor;
+    tools.animationBehavior = NSWindowAnimationBehaviorNone;
+    tools.hidesOnDeactivate = tools.opaque = NO;
+    CaptionTools *bar = [[CaptionTools alloc] initWithFrame:tools.contentView.bounds];
+    tools.contentView = bar;
+    bar.wantsLayer = YES;
+    bar.layer.backgroundColor = [NSColor colorWithSRGBRed:.079 green:.079 blue:.106 alpha:.98].CGColor;
+    bar.layer.borderColor = [NSColor colorWithWhite:1 alpha:.2].CGColor;
+    bar.layer.borderWidth = .75;
+    bar.layer.cornerRadius = 14;
+    NSArray *icons = @[@"textformat.size.smaller",@"textformat.size.larger",@"circle.lefthalf.filled",
+                       @"pause.fill",@"stop.fill",@"xmark"];
+    NSArray *names = @[@"Smaller text",@"Larger text",@"Change background opacity",@"Pause captions",
+                       @"Stop listening (⌥⌘G)",@"Close captions"];
+    CGFloat left[] = {4,57,91,123,155,187};
+    NSMutableArray *items = NSMutableArray.array;
+    for (NSInteger i=0;i<6;i++) {
+        NSImage *icon = [NSImage imageWithSystemSymbolName:icons[i] accessibilityDescription:names[i]];
+        NSButton *b = [NSButton buttonWithImage:icon target:bar action:@selector(choose:)];
+        b.bordered = NO;
+        b.frame = NSMakeRect(left[i],2,29,30);
+        b.contentTintColor = i==4 ? NSColor.systemRedColor : i==2 ? NSColor.systemMintColor : NSColor.whiteColor;
+        b.tag = i;
+        b.toolTip = names[i];
+        [b setAccessibilityLabel:b.toolTip];
+        [bar addSubview:b];
+        [items addObject:b];
+    }
+    buttons = items;
+    sizeValue = [NSTextField labelWithString:@""];
+    sizeValue.frame = NSMakeRect(32,9,26,16);
+    sizeValue.alignment = NSTextAlignmentCenter;
+    sizeValue.font = [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium];
+    sizeValue.textColor = [NSColor colorWithWhite:.86 alpha:1];
+    [bar addSubview:sizeValue];
+    NSInteger size = [NSUserDefaults.standardUserDefaults integerForKey:@"CaptionSize"];
+    setType(size>=12 && size<=24 ? size : 15);
+    double alpha = [NSUserDefaults.standardUserDefaults doubleForKey:@"CaptionOpacity"];
+    surface.tileAlpha = alpha>=.4 && alpha<=1 ? alpha : .94;
+}
+
+static void updateHover(NSPoint mouse) {
+    NSRect tile = panel.frame, area = panel.screen.visibleFrame;
+    BOOL inside = NSPointInRect(mouse,tile) ||
+        (tools.visible && NSPointInRect(mouse,NSInsetRect(tools.frame,-4,-6)));
+    if (!inside) { if (tools.visible) [tools orderOut:nil]; return; }
+    CGFloat y = NSMaxY(tile)+4;
+    if (y+NSHeight(tools.frame)>NSMaxY(area)) y = NSMinY(tile)-4-NSHeight(tools.frame);
+    NSPoint origin = NSMakePoint(NSMidX(tile)-NSWidth(tools.frame)/2,y);
+    if (!NSEqualPoints(tools.frame.origin,origin)) [tools setFrameOrigin:origin];
+    if (!tools.visible) [tools orderFrontRegardless];
+}
+
+static void watchCaption(void) {
+    static BOOL lastReading;
+    if (hover && buttons[3].enabled == (live && hasPhrase) && lastReading == reading &&
+        buttons[4].enabled == (live && !finishing)) return;
+    lastReading = reading;
+    buttons[3].enabled = live && hasPhrase;
+    buttons[4].enabled = live && !finishing;
+    buttons[3].toolTip = reading ? @"Return to live" : @"Pause captions";
+    [buttons[3] setAccessibilityLabel:buttons[3].toolTip];
+    buttons[3].image = [NSImage imageWithSystemSymbolName:reading ? @"forward.end.fill" : @"pause.fill"
+                                   accessibilityDescription:buttons[3].toolTip];
+    buttons[2].enabled = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+    if (hover) return;
+    hover = [NSTimer timerWithTimeInterval:.1 repeats:YES block:^(NSTimer *timer) {
+        updateHover(NSEvent.mouseLocation);
+    }];
+    hover.tolerance = .025;
+    [NSRunLoop.mainRunLoop addTimer:hover forMode:NSRunLoopCommonModes];
+}
+
 static void preparePanel(void) {
     panelMotion = PanelMotion.new;
     panelMotion.pointerOnly = NO;
@@ -114,14 +256,11 @@ static void preparePanel(void) {
     [surface addSubview:body];
     original = label(15,NSColor.whiteColor);
     translation = label(14,[NSColor colorWithSRGBRed:0.76 green:0.74 blue:1.0 alpha:1]);
-    primaryHeight = sampleHeight(original,@"A\nA");
-    secondaryHeight = sampleHeight(translation,@"א\nא");
     speechStream = [[CaptionStream alloc] initWithField:original translation:NO];
     translationStream = [[CaptionStream alloc] initWithField:translation translation:YES];
     [body addSubview:viewport(original)];
     [body addSubview:viewport(translation)];
-    sourceFlow = [[CaptionFlow alloc] initWithField:original];
-    targetFlow = [[CaptionFlow alloc] initWithField:translation];
+    prepareTools();
 }
 
 static void resetStreams(void) {
@@ -199,16 +338,19 @@ void refreshDashboard(void) {
     }
 }
 static void hideCaptionWindow(void) {
+    [timeout invalidate];
+    timeout = nil;
+    [hover invalidate];
+    hover = nil;
+    [tools orderOut:nil];
     [body.layer removeAnimationForKey:@"phrase"];
     resetStreams();
     panel.scrollEnabled = NO;
-    if (!panel.visible) return;
-    [panelMotion dismiss:surface completion:^{
-        [panel orderOut:nil];
-        [sourceFlow reset];
-        [targetFlow reset];
-        [panelMotion reset:surface];
-    }];
+    [panel orderOut:nil];
+    [panelMotion reset:surface];
+    [sourceFlow reset];
+    [targetFlow reset];
+    rawLine = rawTarget = nil;
 }
 void toggleCaptions(void) {
     captions = !captions;
@@ -221,8 +363,7 @@ void toggleCaptions(void) {
 }
 void gc_hide(void) {
     reading = NO;
-    [advance invalidate];
-    advance = nil;
+    lastSpeech = 0;
     hasPhrase = NO;
     [timeout invalidate];
     timeout = nil;
@@ -240,29 +381,33 @@ static BOOL rightToLeft(NSString *text) {
 }
 
 static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger layout, BOOL dual) {
+    rawLine = text;
+    rawTarget = translated;
+    lastLayout = layout;
+    lastDual = dual;
     if (!stream) resetStreams();
     if (!screen || ![NSScreen.screens containsObject:screen]) screen = NSScreen.mainScreen;
     NSRect area = screen.visibleFrame;
     CGFloat width = MIN(NSWidth(area)-32,464);
-    CGFloat inner = width-54;
+    CGFloat inner = width-46;
     BOOL rtl = rightToLeft(text);
     CGFloat first = primaryHeight, second = dual ? secondaryHeight : 0;
-    CGFloat insetY = 8;
+    CGFloat insetY = layout==3 ? 9 : 5;
     CGFloat h = first + second + 2*insetY + (dual ? 3 : 0);
     CGFloat x = round(NSMidX(area) - width/2);
-    CGFloat y = layout==2 ? NSMaxY(area)-h-40 : NSMinY(area)+48;
+    CGFloat y = layout==2 ? NSMaxY(area)-h-100 : NSMinY(area)+48;
     if (layout == 3) {
         NSString *origin = [NSUserDefaults.standardUserDefaults stringForKey:@"FloatingOrigin"];
         NSPoint p = origin ? NSPointFromString(origin) : NSMakePoint(x, NSMinY(area)+118);
         x = MAX(NSMinX(area), MIN(p.x, NSMaxX(area)-width));
-        y = MAX(NSMinY(area), MIN(p.y, NSMaxY(area)-h));
+        y = MAX(NSMinY(area), MIN(p.y, NSMaxY(area)-h-100));
     }
     NSRect frame = NSMakeRect(x,y,width,h);
     if (!NSEqualRects(panel.frame,frame)) [panel setFrame:frame display:NO];
     surface.floating = layout == 3;
     surface.reviewing = reading;
     panel.movableByWindowBackground = layout == 3;
-    panel.scrollEnabled = layout==3 && hasPhrase && live;
+    panel.scrollEnabled = layout==3 && hasPhrase && live && reading;
     panel.ignoresMouseEvents = layout!=3;
     surface.mode = !live ? @"Preview" : micLine ? @"Mic" : @"Mac";
     LanguageChoice *choice = LanguageChoice.current;
@@ -273,8 +418,8 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
 
     surface.needsDisplay = YES;
     body.frame = NSMakeRect(0,0,width,h);
-    original.superview.frame = NSMakeRect(38,h-insetY-first,inner,first);
-    translation.superview.frame = NSMakeRect(38,insetY,inner,second);
+    original.superview.frame = NSMakeRect(34,h-insetY-first,inner,first);
+    translation.superview.frame = NSMakeRect(34,insetY,inner,second);
     original.frame = original.superview.bounds;
     translation.frame = translation.superview.bounds;
     BOOL changed = [sourceFlow show:text width:inner rtl:rtl];
@@ -289,12 +434,27 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     if (!stream || changedTarget) [translationStream updateAnimated:stream];
     if (!panel.visible || panelMotion.closing) {
         [panel orderFrontRegardless];
-        [panelMotion show:surface from:NSMakePoint(NSMidX(surface.bounds),NSMidY(surface.bounds))];
+        [panelMotion reset:surface];
     }
     panel.ignoresMouseEvents = layout!=3;
+    watchCaption();
+    if (!live) {
+        [timeout invalidate];
+        timeout = [NSTimer scheduledTimerWithTimeInterval:4 repeats:NO block:^(NSTimer *t){ post(Hide,0,nil); }];
+    }
+}
+
+// Only changed speech resets the silence clock. Translations, layout changes
+// and repeated partials must not extend a paused video's captions.
+static void scheduleSilence(uint64_t speech, BOOL paused) {
+    if (!paused && timeout.valid && lastSpeech == speech) return;
     [timeout invalidate];
-    if (reading || starting || advance) { timeout = nil; return; }
-    timeout = [NSTimer scheduledTimerWithTimeInterval:live ? 6 : 4 repeats:NO block:^(NSTimer *t){ post(Hide,0,nil); }];
+    timeout = nil;
+    lastSpeech = speech;
+    if (paused) return;
+    timeout = [NSTimer scheduledTimerWithTimeInterval:2.4 repeats:NO block:^(NSTimer *t){
+        if (timeout == t) post(Hide,speech,nil);
+    }];
 }
 
 // A late punctuation pass can change "station" to "station." without
@@ -306,42 +466,37 @@ static NSString *spokenKey(NSString *text) {
         range:NSMakeRange(0,text.length) withTemplate:@""];
 }
 
-void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t index,uint64_t stamp,bool paused,uint64_t delay,bool microphone) {
+void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t index,uint64_t stamp,bool paused,uint64_t speech,bool microphone) {
     @autoreleasepool {
-        [advance invalidate];
-        advance = nil;
-        if (delay && !paused) {
-            advance = [NSTimer scheduledTimerWithTimeInterval:delay/1000.0 repeats:NO
-                block:^(NSTimer *timer) { post(AdvancePhrase,0,nil); }];
-        }
+        if (finishing) return;
+        scheduleSilence(speech,paused);
         BOOL transition = hasPhrase && index != displayedIndex && !reading && !paused && panel.visible;
         BOOL manual = paused || reading;
         BOOL append = !manual && !transition;
+        if (!captions) {
+            reading = paused;
+            hasPhrase = YES;
+            displayedIndex = index;
+            return;
+        }
         NSString *source = string(text,textLen), *target = string(translated,translatedLen);
         // Only carry ink within this exact phrase. Never take a translation
         // from a different page, even if the speaker repeats the same words.
-        if (hasPhrase && index == displayedIndex && dual && !target.length && translation.stringValue.length) {
-            NSString *before = spokenKey(original.stringValue), *after = spokenKey(source);
+        if (hasPhrase && index == displayedIndex && micLine == (microphone || (useMicrophone() && !bothInputs())) && dual && !target.length && rawTarget.length) {
+            NSString *before = spokenKey(rawLine), *after = spokenKey(source);
             if ([after isEqual:before] || [after hasPrefix:[before stringByAppendingString:@" "]])
-                target = translation.stringValue;
+                target = rawTarget;
         }
         displayedIndex = index;
         micLine = microphone || (useMicrophone() && !bothInputs());
         hasPhrase = YES;
         reading = paused;
-        if (!captions) {
-            [timeout invalidate];
-            timeout = nil;
-            if (!advance && !paused) timeout = [NSTimer scheduledTimerWithTimeInterval:6 repeats:NO block:^(NSTimer *timer){ post(Hide,0,nil); }];
-            return;
-        }
         if (manual) [body.layer removeAnimationForKey:@"phrase"];
         if (transition && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
             CATransition *swap = CATransition.animation;
-            swap.type = kCATransitionPush;
-            swap.subtype = kCATransitionFromBottom;
+            swap.type = kCATransitionFade;
             swap.timingFunction = [CAMediaTimingFunction functionWithControlPoints:.23 :1 :.32 :1];
-            swap.duration = .34;
+            swap.duration = .085;
             [body.layer addAnimation:swap forKey:@"phrase"];
         }
         render(source,target,append,layout,dual);
@@ -608,6 +763,13 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
 Event gc_next(void) {
     for (;;) {
         @autoreleasepool {
+            // Keep click and keyboard cancellation responsive during bursts of
+            // asynchronous recognition and translation results.
+            if (events.count > 1 && [events.firstObject[0] integerValue] != Toggle) {
+                NSEvent *pending = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:NSDate.distantPast
+                                                          inMode:NSDefaultRunLoopMode dequeue:YES];
+                if (pending) [NSApp sendEvent:pending];
+            }
             if (events.count) {
                 NSArray *event = events.firstObject;
                 [events removeObjectAtIndex:0];
@@ -616,6 +778,10 @@ Event gc_next(void) {
                     downloadLanguages(item.button);
                     continue;
                 }
+                if (action == Hide && [event[1] unsignedLongLongValue] &&
+                    [event[1] unsignedLongLongValue] != lastSpeech) continue;
+                if (action == Toggle && (live || starting)) gc_hide();
+                if (action == Partial && finishing) continue;
                 NSString *value = event[2];
                 if (action == Final && live) recordWords(value,useMicrophone() && (!bothInputs() || [event[1] unsignedIntegerValue]>=1000));
                 if (action == Clear) { forgetSession(); [island clearText]; }
@@ -668,7 +834,7 @@ void gc_export(BYTES(bytes),bool save) {
     @autoreleasepool {
         NSString *text = string(bytes,bytesLen);
         if (!save) {
-            [NSPasteboard.generalPasteboard clearContents];
+            [NSPasteboard.generalPasteboard prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
             if ([NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString]) {
                 noteActivity(@"Speech copied to clipboard");
                 confirmCopy();
@@ -716,7 +882,7 @@ static void offerCopy(NSString *text, NSString *reason) {
     [a addButtonWithTitle:@"Copy"];
     [NSApp activate];
     if ([a runModal] == NSAlertSecondButtonReturn) {
-        [NSPasteboard.generalPasteboard clearContents];
+        [NSPasteboard.generalPasteboard prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
         [NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString];
     }
 }

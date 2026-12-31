@@ -30,16 +30,30 @@
     style.lineBreakStrategy = NSLineBreakStrategyNone;
     style.alignment = _field.alignment;
     style.baseWritingDirection = _field.baseWritingDirection;
-    // OPUS can expand a short phrase. Fit an unusually long translation
-    // locally without moving the other lane or cropping the first line.
-    for (CGFloat size = _font.pointSize; size >= 13; --size) {
-        NSFont *font = size == _font.pointSize ? _font : [NSFont systemFontOfSize:size weight:NSFontWeightMedium];
-        _field.attributedStringValue = [[NSAttributedString alloc] initWithString:text attributes:@{
-            NSFontAttributeName:font, NSParagraphStyleAttributeName:style, NSForegroundColorAttributeName:_ink
-        }];
-        if (ceil([_field.cell cellSizeForBounds:NSMakeRect(0,0,width,CGFLOAT_MAX)].height)
-            <= NSHeight(_field.frame)) break;
-    }
+    // Fit the tail, never shrink the chosen type. Search only on overflow.
+    NSDictionary *attrs = @{NSFontAttributeName:_font, NSParagraphStyleAttributeName:style,
+                            NSForegroundColorAttributeName:_ink};
+    BOOL (^fits)(NSUInteger) = ^BOOL(NSUInteger start) {
+        NSString *suffix = start ? [@"… " stringByAppendingString:[text substringFromIndex:start]] : text;
+        self->_field.attributedStringValue = [[NSAttributedString alloc] initWithString:suffix attributes:attrs];
+        return ceil([self->_field.cell cellSizeForBounds:NSMakeRect(0,0,width,CGFLOAT_MAX)].height)
+            <= NSHeight(self->_field.frame);
+    };
+    if (text.length && !fits(0)) {
+        NSUInteger lo = 0, hi = text.length;
+        while (lo < hi) {
+            NSUInteger mid = lo + (hi-lo)/2;
+            NSRange unit = [text rangeOfComposedCharacterSequenceAtIndex:mid];
+            if (fits(unit.location)) hi = unit.location;
+            else lo = NSMaxRange(unit);
+        }
+        NSRange gap = [text rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet
+                                          options:0 range:NSMakeRange(lo,text.length-lo)];
+        if (gap.location != NSNotFound && gap.location-lo < 22 && NSMaxRange(gap)<text.length &&
+            lo && ![NSCharacterSet.whitespaceAndNewlineCharacterSet characterIsMember:[text characterAtIndex:lo-1]])
+            lo = NSMaxRange(gap);
+        fits(lo);
+    } else if (!text.length) _field.stringValue = @"";
     return YES;
 }
 @end

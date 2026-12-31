@@ -29,7 +29,6 @@ priv struct Session {
     committed: u64 = 0
     serial: u64 = 0
     cursor: u64 = 0
-    paired: bool = false
     entered: u64 = 0
     last_speech: u64 = 0
     held: Line = Line {}
@@ -134,7 +133,6 @@ priv fn ingest(mut s: Session, text: str, channel: u64, final_line: bool, more: 
         if !s.visible {
             if first_change == end { return jobs }
             s.cursor = first_change
-            s.paired = false
             s.entered = now
         } else if s.cursor >= s.lines.len() {
             s.cursor = s.lines.len() - 1
@@ -189,7 +187,6 @@ priv fn reset(mut s: Session) {
     s.mic_draft = Line {}
     s.committed = 0
     s.cursor = 0
-    s.paired = false
     s.entered = 0
     s.last_speech = 0
     s.held = Line {}
@@ -206,83 +203,41 @@ priv fn ready(mut s: Session) {
     s.listening = true
 }
 
-// Only combine unseen, committed phrases when advancing. A late result
-// must never add a second phrase to a page that is already on screen.
-priv fn compact(a: str, b: str) -> bool {
-    a.len() + b.len() < 88 && a.split(" ").len() + b.split(" ").len() <= 12
-}
-
-priv fn can_pair(s: Session) -> bool {
-    if s.cursor + 1 >= s.committed { return false }
-    let a = s.lines[s.cursor]
-    let b = s.lines[s.cursor + 1]
-    if s.entered < a.seen + 2000 || a.source != b.source || a.microphone != b.microphone || !compact(a.text, b.text) { return false }
-    if a.source == s.target { return true }
-    a.shown == a.text && b.shown == b.text && !a.translation.is_empty() &&
-        !b.translation.is_empty() && compact(a.translation, b.translation)
+// Follow the newest hypothesis on the recognition event itself. History and
+// manual navigation retain each clause even when several arrive together.
+priv fn follow_live(mut s: Session, now: u64) {
+    if !s.visible || s.reviewing || s.lines.is_empty() { return }
+    if s.cursor + 1 != s.lines.len() {
+        s.cursor = s.lines.len() - 1
+        s.entered = now
+    }
 }
 
 priv fn next_index(s: Session) -> u64 {
-    if s.paired { return s.cursor + 2 }
     s.cursor + 1
 }
 
-priv fn current_line(s: Session) -> Line {
-    let a = s.lines[s.cursor]
-    if !s.paired { return a.clone() }
-    let b = s.lines[s.cursor + 1]
-    let text = std.text.join([a.text.clone(), b.text.clone()], " ")
-    let translation = if a.translation.is_empty() { "" } else {
-        std.text.join([a.translation.clone(), b.translation.clone()], " ")
+// Preserve nearby context at clause boundaries. Keep translation pairs
+// atomic, and never join across a pause, language switch or input change.
+priv fn live_line(s: Session) -> Line {
+    let row = s.lines[s.cursor].clone()
+    if s.translate || s.cursor == 0 { return row }
+    let i = s.cursor
+    while i > 0 && i + 2 > s.cursor {
+        let prev = s.lines[i - 1]
+        if prev.source != row.source || prev.microphone != row.microphone ||
+            s.lines[i].seen > prev.updated + 1900 || row.text.len() >= 128 { break }
+        row.text = std.text.join([prev.text.clone(), row.text.clone()], " ")
+        i -= 1
     }
-    Line { text, translation, source: a.source, seen: a.seen }
-}
-
-// A translation waiting in the queue has had zero time on screen. A late
-// translation starts its clock when it appears alongside the source.
-priv fn reading_deadline(s: Session) -> u64 {
-    let row = current_line(s)
-    let words = row.text.split(" ").len()
-    let start = s.entered
-    if s.translate && !row.translation.is_empty() {
-        words = std.num.max(words, row.translation.split(" ").len())
-        start = std.num.max(start, row.translated_at)
-    }
-    let duration = std.num.clamp(450 + words * 210, 1500, 3500)
-    let deadline = start + duration
-    // Give an isolated pair its full reading time. Once speech continues
-    // or we're draining a batch, aim to show the oldest waiting phrase
-    // within two seconds of recognition, even if this one started on time.
-    let next = next_index(s)
-    let waiting = s.lines[next].seen
-    let backlog = next + 1 < s.lines.len() || s.entered >= waiting + 2000
-    if backlog || s.last_speech > waiting {
-        let minimum = if s.paired { std.num.max(1500, words * 170) } else { 1500 }
-        deadline = std.num.min(deadline, std.num.max(start + minimum, waiting + 2000))
-    }
-    if s.translate && row.guaranteed && row.requested == row.text && row.shown != row.text {
-        deadline = std.num.max(deadline, row.last_request + 1500)
-    }
-    deadline
-}
-
-priv fn pace(mut s: Session, now: u64) -> u64 {
-    if !s.visible || s.reviewing || next_index(s) >= s.lines.len() { return 0 }
-    let deadline = reading_deadline(s)
-    if deadline > now { return deadline - now }
-    s.cursor = next_index(s)
-    s.entered = now
-    s.paired = can_pair(s)
-    if next_index(s) >= s.lines.len() { return 0 }
-    reading_deadline(s) - now
+    row
 }
 
 priv fn hold(mut s: Session, index: u64) {
-    if index != s.cursor || !s.visible { s.paired = false }
     s.cursor = index
     s.reviewing = true
-    let row = current_line(s)
-    s.held = Line { text: row.text.clone(), translation: row.translation.clone(), seen: row.seen, source: row.source }
+    let row = s.lines[index]
+    s.held = Line { text: row.text.clone(), translation: row.translation.clone(), seen: row.seen, source: row.source, microphone: row.microphone }
     if s.translate && row.source != s.target && index >= s.committed && row.shown != row.text {
         s.serial += 1
         s.held.id = s.serial
@@ -291,7 +246,6 @@ priv fn hold(mut s: Session, index: u64) {
 
 priv fn resume(mut s: Session, now: u64) {
     s.reviewing = false
-    s.paired = false
     s.scroll_review = false
     s.held = Line {}
     if !s.lines.is_empty() {

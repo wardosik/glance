@@ -224,11 +224,24 @@ int smokeTest(NSString *path, NSUInteger language) {
     AVAudioFile *in = [[AVAudioFile alloc] initForReading:[NSURL fileURLWithPath:path] error:nil];
     if (!in || in.processingFormat.sampleRate != 16000 || in.processingFormat.channelCount != 1) return 2;
     __block BOOL partial = NO, final = NO, failed = NO;
+    BOOL timing = [NSProcessInfo.processInfo.environment[@"GLANCE_TEST_TIMING"] boolValue];
+    BOOL realtime = [NSProcessInfo.processInfo.environment[@"GLANCE_TEST_REALTIME"] boolValue];
+    __block NSUInteger frames = 0, first = 0, updates = 0;
+    __block NSTimeInterval start = 0, firstWall = 0;
+    NSTimeInterval peakDelay = 0;
     BOOL paired = [NSProcessInfo.processInfo.environment[@"GLANCE_TEST_PAIR"] boolValue];
     NSMutableArray *left = paired ? NSMutableArray.array : nil;
     NSMutableArray *right = paired ? NSMutableArray.array : nil;
     Recognizer *r = [[Recognizer alloc] initWithLanguage:language output:^(BOOL done, NSUInteger lang, NSString *text) {
-        if (!done) { partial = YES; return; }
+        if (!done) {
+            if (!partial) {
+                first = frames;
+                firstWall = NSProcessInfo.processInfo.systemUptime - start;
+            }
+            updates++;
+            partial = YES;
+            return;
+        }
         final = YES;
         [left addObject:text];
         for (NSString *phrase in [captionPhrases(text) componentsSeparatedByString:@"\n"]) {
@@ -244,12 +257,24 @@ int smokeTest(NSString *path, NSUInteger language) {
             if (done) [right addObject:text];
         }] : nil;
     AVAudioPCMBuffer *buf = [[AVAudioPCMBuffer alloc] initWithPCMFormat:in.processingFormat frameCapacity:320];
+    start = NSProcessInfo.processInfo.systemUptime;
     while ([in readIntoBuffer:buf error:nil] && buf.frameLength) @autoreleasepool {
+        frames += buf.frameLength;
+        NSTimeInterval due = start + frames / 16000.;
+        if (realtime) {
+            NSTimeInterval wait = due - NSProcessInfo.processInfo.systemUptime;
+            if (wait > 0) [NSThread sleepForTimeInterval:wait];
+        }
         [r feed:buf.floatChannelData[0] count:buf.frameLength];
         [second feed:buf.floatChannelData[0] count:buf.frameLength];
+        if (realtime) peakDelay = MAX(peakDelay, NSProcessInfo.processInfo.systemUptime - due);
     }
     [r finish];
     [second finish];
+    if (realtime) fprintf(stderr,"first_partial_wall_ms=%.1f peak_feed_overrun_ms=%.1f\n",
+                          firstWall*1000, peakDelay*1000);
+    if (timing || realtime) fprintf(stderr,"audio_ms=%lu first_partial_audio_ms=%lu partials=%lu\n",
+                        frames/16, first/16, updates);
     if (paired && (!second || ![left isEqual:right])) return 3;
     return partial && final && !failed ? 0 : 1;
 }

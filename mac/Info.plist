@@ -7,12 +7,12 @@
 <key>CFBundleExecutable</key><string>Glance</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Glance.icns</string>
-<key>CFBundleShortVersionString</key><string>0.8.1</string>
-<key>CFBundleVersion</key><string>13</string>
+<key>CFBundleShortVersionString</key><string>0.8.2</string>
+<key>CFBundleVersion</key><string>14</string>
 <key>LSMultipleInstancesProhibited</key><true/>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>LSUIElement</key><true/>
 <key>NSAudioCaptureUsageDescription</key><string>Glance uses system audio for on-device captions while listening is on. No audio is saved or uploaded.</string>
-<key>NSMicrophoneUsageDescription</key><string>Glance transcribes your microphone locally when you choose a microphone input and start captions.</string>
+<key>NSMicrophoneUsageDescription</key><string>Glance transcribes your microphone locally only while listening is on. Choosing a microphone input requests access without starting capture.</string>
 </dict></plist>
