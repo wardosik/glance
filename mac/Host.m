@@ -519,8 +519,8 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
         if (changed) {
             item.button.image = [NSImage imageWithSystemSymbolName:recording ? @"waveform.circle.fill" : @"captions.bubble" accessibilityDescription:@"Glance"];
             item.button.contentTintColor = recording ? NSColor.systemIndigoColor : nil;
-            item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? @"Glance · Listening to system audio" : @"Glance · Live captions";
-            if (preparing || recording) render(preparing ? @"Starting…" : @"Listening to system audio…", @"",NO,layout,showTranslation);
+            item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? (useMicrophone() ? @"Glance · Microphone" : @"Glance · Listening to system audio") : @"Glance · Live captions";
+            if (preparing || recording) render(preparing ? @"Starting…" : (useMicrophone() ? @"Listening to microphone…" : @"Listening to system audio…"), @"",NO,layout,showTranslation);
             if (recording) {
                 if (RegisterEventHotKey(kVK_ANSI_B,optionKey|cmdKey,(EventHotKeyID){'Glnc',2},
                                         GetApplicationEventTarget(),0,&historyKey) != noErr) historyKey = NULL;

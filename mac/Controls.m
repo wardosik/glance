@@ -127,7 +127,7 @@ static NSPopover *popover;
 @property MenuAction *history, *previous, *next;
 @property NSTextField *note, *summary, *translationLabel;
 @property NSSwitch *translate;
-@property NSPopUpButton *languages, *targets, *engine;
+@property NSPopUpButton *languages, *targets, *engine, *sourceMenu;
 @property LanguageDownload *download;
 @property NSTimer *progressTimer;
 @property NSString *downloadError, *menuSource, *idleNote, *idleShortcut;
@@ -221,8 +221,17 @@ static NSPopover *popover;
     [self.view addSubview:_translate];
     // Make room between model settings and transcript controls.
     for (NSView *row in self.view.subviews)
-        [row setFrameOrigin:NSMakePoint(row.frame.origin.x,row.frame.origin.y+39)];
-    [self.view setFrameSize:NSMakeSize(354,502)];
+        [row setFrameOrigin:NSMakePoint(row.frame.origin.x,row.frame.origin.y+78)];
+    [self.view setFrameSize:NSMakeSize(354,541)];
+    [self text:@"Audio input" frame:NSMakeRect(16,185,128,18) size:13 color:0xe1e2e9];
+    _sourceMenu = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,180,194,28)];
+    [_sourceMenu addItemsWithTitles:@[@"System audio", @"Microphone"]];
+    [_sourceMenu selectItemAtIndex:useMicrophone()];
+    _sourceMenu.font = [NSFont systemFontOfSize:12];
+    [_sourceMenu setAccessibilityLabel:@"Audio input"];
+    _sourceMenu.target = self;
+    _sourceMenu.action = @selector(changeInput:);
+    [self.view addSubview:_sourceMenu];
     [self text:@"Recognition" frame:NSMakeRect(16,146,128,18) size:13 color:0xe1e2e9];
     _engine = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,141,194,28)];
     [_engine addItemsWithTitles:@[@"TinyASR · Eco", @"TinyASR · Fast drafts"]];
@@ -245,6 +254,11 @@ static NSPopover *popover;
     _clipButton = [self button:@"Copy" symbol:@"doc.on.doc" frame:NSMakeRect(10,12,84,30) action:CopyText];
     _save = [self button:@"Save…" symbol:@"square.and.arrow.down" frame:NSMakeRect(99,12,82,30) action:SaveText];
     _clear = [self button:@"Clear" symbol:@"trash" frame:NSMakeRect(252,12,92,30) action:Clear];
+}
+- (void)changeInput:(NSPopUpButton *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.indexOfSelectedItem == 1 forKey:@"Microphone"];
+    _idleNote = useMicrophone() ? @"Microphone · On device" : @"System audio · On device";
+    [self refreshDownload];
 }
 - (void)changeEngine:(NSPopUpButton *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.indexOfSelectedItem == 1 forKey:@"FastDrafts"];
@@ -426,7 +440,8 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
     controls.start.enabled = !finishing;
     controls.start.needsDisplay = YES;
     controls.note.stringValue = finishing ? @"Finishing…" : starting ? @"Starting…" : live ?
-        @"Listening to system audio" : @"System audio · On device";
+        (useMicrophone() ? @"Listening to microphone" : @"Listening to system audio") :
+        (useMicrophone() ? @"Microphone · On device" : @"System audio · On device");
     controls.note.textColor = rgb(live ? 0xafa7ff : 0xadadba);
     controls.history.shortcut = live && !hasHistoryKey ? @"" : @"⌥⌘B";
     controls.history.enabled = (review & CanPause) != 0;
@@ -438,7 +453,7 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
     controls.history.toolTip = controls.history.active ? @"Jump to the newest words." :
         @"Pause the words while Glance keeps listening. Tap the shortcut to toggle or hold for a quick pause.";
     controls.history.needsDisplay = YES;
-    controls.engine.enabled = controls.sample.enabled = !live && !starting;
+    controls.sourceMenu.enabled = controls.engine.enabled = controls.sample.enabled = !live && !starting;
     for (LayoutChoice *b in controls.placements) {
         b.state = b.location == pos;
         [b setAccessibilityValue:@(b.state)];

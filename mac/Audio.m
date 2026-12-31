@@ -19,6 +19,7 @@ typedef struct {
     Ring ring;
     dispatch_queue_t worker;
     dispatch_source_t wake;
+    AVAudioEngine *mic;
     Recognizer *decoder;
     AVAudioConverter *converter;
     AVAudioPCMBuffer *input, *output;
@@ -85,12 +86,27 @@ static void receive(Ring *r, const AudioBufferList *list) {
     if (result) return result;
     if (format.mFormatID != kAudioFormatLinearPCM || !(format.mFormatFlags & kAudioFormatFlagIsFloat) ||
         format.mBitsPerChannel != 32 || format.mChannelsPerFrame != 1 || format.mSampleRate <= 0) return kAudioFormatUnsupportedDataFormatError;
-    AVAudioFormat *native = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:format.mSampleRate channels:1];
+    if (![self setupBuffers:format.mSampleRate]) return kAudioFormatUnsupportedDataFormatError;
+    return [self startSystem:desc];
+}
+
+- (BOOL)setupBuffers:(double)rate {
+    if (rate <= 0) return NO;
+    AVAudioFormat *native = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channels:1];
     AVAudioFormat *speech = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:16000 channels:1];
     input = [[AVAudioPCMBuffer alloc] initWithPCMFormat:native frameCapacity:Chunk];
-    output = [[AVAudioPCMBuffer alloc] initWithPCMFormat:speech frameCapacity:ceil(Chunk*16000/format.mSampleRate)+128];
+    output = [[AVAudioPCMBuffer alloc] initWithPCMFormat:speech frameCapacity:ceil(Chunk*16000/rate)+128];
     converter = [[AVAudioConverter alloc] initFromFormat:native toFormat:speech];
-    if (!input || !output || !converter) return kAudioFormatUnsupportedDataFormatError;
+    if (!input || !output || !converter) return NO;
+    wake = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD,0,0,worker);
+    __weak Sound *weakSelf = self;
+    dispatch_source_set_event_handler(wake,^{ [weakSelf drain]; });
+    dispatch_resume(wake);
+    return YES;
+}
+
+- (OSStatus)startSystem:(CATapDescription *)desc {
+    OSStatus result;
     NSDictionary *config = @{
         @kAudioAggregateDeviceNameKey:@"Glance",
         @kAudioAggregateDeviceUIDKey:NSUUID.UUID.UUIDString,
@@ -100,10 +116,6 @@ static void receive(Ring *r, const AudioBufferList *list) {
     };
     result = AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)config,&aggregate);
     if (result) return result;
-    wake = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD,0,0,worker);
-    __weak Sound *weakSelf = self;
-    dispatch_source_set_event_handler(wake,^{ [weakSelf drain]; });
-    dispatch_resume(wake);
     Ring *r = &ring;
     dispatch_source_t signal = wake;
     result = AudioDeviceCreateIOProcIDWithBlock(&proc,aggregate,NULL,
@@ -113,6 +125,32 @@ static void receive(Ring *r, const AudioBufferList *list) {
         });
     if (result) return result;
     return AudioDeviceStart(aggregate,proc);
+}
+
+// Use one input at a time so dictation never needs a second decoder.
+- (void)startMicrophone {
+    mic = AVAudioEngine.new;
+    AVAudioInputNode *node = mic.inputNode;
+    AVAudioFormat *format = [node outputFormatForBus:0];
+    if (!format.channelCount || format.commonFormat != AVAudioPCMFormatFloat32 ||
+        format.interleaved || ![self setupBuffers:format.sampleRate]) {
+        mic = nil;
+        [self end:@"No compatible microphone. Check Sound settings."];
+        return;
+    }
+    __weak Sound *weakSelf = self;
+    [node installTapOnBus:0 bufferSize:1024 format:format block:^(AVAudioPCMBuffer *buf, AVAudioTime *when) {
+        Sound *sound = weakSelf;
+        if (!sound) return;
+        receive(&sound->ring,buf.audioBufferList);
+        dispatch_source_merge_data(sound->wake,1);
+    }];
+    NSError *error = nil;
+    if (![mic startAndReturnError:&error]) {
+        [self end:error.localizedDescription ?: @"Microphone unavailable."];
+        return;
+    }
+    post(AudioReady,0,nil);
 }
 
 - (void)begin:(NSUInteger)language {
@@ -125,6 +163,16 @@ static void receive(Ring *r, const AudioBufferList *list) {
         dispatch_async(dispatch_get_main_queue(),^{
             if (!self->running) return;
             if (!self->decoder) { [self end:@"Couldn’t load the language pack. Choose the language again to retry the download."]; return; }
+            if (useMicrophone()) {
+                [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (!self->running) return;
+                        if (granted) [self startMicrophone];
+                        else [self end:@"Allow Glance under Privacy & Security → Microphone to dictate."];
+                    });
+                }];
+                return;
+            }
             OSStatus status = [self connect];
             if (!status) post(AudioReady,0,nil);
             if (status) [self end:[NSString stringWithFormat:@"Couldn’t start system audio (%d). Check Glance under System Settings → Privacy & Security → Screen & System Audio Recording, then try again.",(int)status]];
@@ -135,6 +183,11 @@ static void receive(Ring *r, const AudioBufferList *list) {
 - (void)end:(NSString *)error {
     if (!running) return;
     running = NO;
+    if (mic) {
+        [mic.inputNode removeTapOnBus:0];
+        [mic stop];
+        mic = nil;
+    }
     if (proc) {
         AudioDeviceStop(aggregate,proc);
         AudioDeviceDestroyIOProcID(aggregate,proc);
