@@ -11,7 +11,9 @@ Save any open transcript and quit the previous copy before switching.
 
 **Start and stop.** Click the waveform and choose **Audio input** while stopped. Choose **Microphone** or **System + microphone** and allow the macOS prompt. If access was denied, choose **Open Microphone Settings** and enable Glance. Selecting an input never starts recording. Choose **System audio** to keep the microphone off. Press **⌥⌘G** to start and again to stop. Recording is off at launch. System audio includes notifications. Use headphones in dual mode to avoid the microphone picking up playback. The two recognition streams share model weights but have separate audio buffers and decoding state. Input labels identify the audio source, not a verified speaker. Both tracks use the same language selection. Use capture only where everyone has agreed.
 
-**Dashboard.** Nothing covers the screen when idle. Listening shows a 48 × 2 point mint line below the camera. It passes clicks and scrolls through and never expands on hover or speech. Right-click the menu bar waveform or choose the dashboard icon beside the settings sliders to open the two-line preview and controls. Press Escape, click the background or choose an action to dismiss it. The preview tags microphone and computer audio separately and clears after silence. The design draws on [the Drop Notch demo](https://x.com/0xashtonx/status/2113279725795684745) and [Hex](https://github.com/anomalyco/hex).
+**Quit immediately.** Click the menu bar waveform and choose the red **Quit** button, or right-click it and choose **Stop & Quit Glance**. The menu shows the listening state and selected source during capture. Quit disconnects the inputs, drops unfinished drafts and closes Glance. Session-only text disappears on exit. Already submitted encrypted history writes can finish. To keep reviewing the current session, use **Stop Listening** instead. Closing the caption window alone leaves listening on.
+
+**Dashboard.** Nothing covers the screen when idle. Listening shows a 48 × 2 point mint line below the camera. It passes clicks and scrolls through and never expands on hover or speech. Right-click the menu bar waveform and choose **Dashboard**, or click the dashboard icon beside the settings sliders to open the two-line preview and controls. Press Escape, click the background or choose an action to dismiss it. The preview tags microphone and computer audio separately and clears after silence. The design draws on [the Drop Notch demo](https://x.com/0xashtonx/status/2113279725795684745) and [Hex](https://github.com/anomalyco/hex).
 
 **Captions.** The separate window starts off. Choose **Add live captions** in the dashboard or menu to follow new speech. **Hide live captions** leaves transcription running. Use the slider icon in the menu bar popover to open language, placement, power, cleanup and history settings.
 
@@ -47,7 +49,7 @@ Save any open transcript and quit the previous copy before switching.
 3. Click the sliders to set **Spoken language** and optionally **Translate to**. Choose the input and retention mode before starting.
 4. Press **⌥⌘G** or choose **Start listening**. Allow the required audio permissions when macOS asks.
 5. Open **Topics** to review the conversation or **Add live captions** to see speech in a separate window.
-6. Press **⌥⌘G** again to stop. With full history enabled, copy or save the transcript as UTF-8 text before starting the next session. **Copied** confirms that the clipboard was updated. Choose **Clear**, then **Clear?** to remove the transcript from memory. Quit with the power button.
+6. Press **⌥⌘G** again to stop. With full history enabled, copy or save the transcript as UTF-8 text before starting the next session. **Copied** confirms that the clipboard was updated. Choose **Clear**, then **Clear?** to remove the transcript from memory. Choose **Quit** to exit.
 
 If you see no speech after starting, check System Settings → Privacy & Security → Screen & System Audio Recording, then restart Glance. Some protected content may be unavailable. If the shortcut is taken, use the menu bar control.
 
@@ -63,7 +65,7 @@ The first download contacts Hugging Face for the selected model files. Audio and
 
 ### Reading live captions
 
-Live captions follow the newest partial or final result. Glance segments speech at punctuation, pauses and word boundaries. Each language has two lines. Long phrases roll forward at your selected size. Short adjacent phrases can share context on one input when translation is off. The transcript keeps each finalized phrase. Translations can arrive later and stay with the matching source. Recognition can still revise words after you pause a video. Captions hide after 2.4 seconds without changed speech.
+Live captions follow the newest partial or final result. Glance segments speech at punctuation, pauses and word boundaries. Each language has two lines. Long phrases roll forward at your selected size. Short adjacent phrases can share context on one input when translation is off. The transcript keeps each finalized phrase. Translations can arrive later and stay with the matching source. Recognition can still revise words after you pause a video. Captions hide after 2.4 seconds without changed speech. Each input has its own activity clock. After 1.8 seconds without a signal, a late result can still finalize history but cannot open live captions. This detects digital silence. A microphone can still pick up ambient noise, and the system audio input includes alerts. Stopping resets the caption toggle. Explicit samples are marked Preview.
 
 Hover over the caption to reveal the controls. The two **A** buttons adjust type from 12 to 24 points. The half-filled circle cycles background opacity through 94%, 70% and 40%. Reduce Transparency keeps the background opaque. The **×** hides captions while listening continues. The **red square** or **⌥⌘G** stops listening. The caption closes immediately while the worker finishes any captured audio for the transcript.
 
@@ -101,7 +103,7 @@ The first build downloads pinned engine sources and builds the native libraries.
 
 The interactive [landing page](site) plays a nine-second [Spanish conversation](site/demo.mp3) synthesized with Kokoro. The Spanish captions and English translations are scripted for the demo. The Spanish smoke test also feeds this recording to the actual recognition and translation engines. Drag the waveform or use the arrow keys to revisit a phrase. The page never accesses your microphone or system audio.
 
-Run `make test-workspace` for ephemeral-key archive, expiry, filtering, and chapter tests. Run `make test-overlay` in a graphical macOS session to check caption placement and render example panels into `build/`. Run `make test-site` with uv and Chrome installed to exercise the local demo, keyboard navigation, motion preferences and responsive layouts.
+Run `make test-workspace` for ephemeral-key archive, expiry, filtering, and chapter tests. Run `make test-overlay` in a graphical macOS session to check caption placement offscreen and render example panels into `build/`. Run `make test-site` with uv and Chrome installed to exercise the local demo, keyboard navigation, motion preferences and responsive layouts.
 
 ## License
 

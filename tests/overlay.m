@@ -1,3 +1,25 @@
+#import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
+#import <QuartzCore/QuartzCore.h>
+
+// Test the real layouts and state transitions without ever ordering sample
+// subtitles, hover controls or the notch onto the user's desktop.
+@interface OffscreenPanel : NSPanel
+@property BOOL simulatedVisible, simulatedKey;
+@end
+@implementation OffscreenPanel
+- (void)orderFrontRegardless { self.simulatedVisible = YES; }
+- (void)orderWindow:(NSWindowOrderingMode)place relativeTo:(NSInteger)other {
+    self.simulatedVisible = place != NSWindowOut;
+}
+- (void)orderOut:(id)sender { self.simulatedVisible = self.simulatedKey = NO; }
+- (void)makeKeyWindow { self.simulatedKey = self.canBecomeKeyWindow; }
+- (BOOL)isVisible { return self.simulatedVisible; }
+- (BOOL)isKeyWindow { return self.simulatedKey; }
+- (NSScreen *)screen { return NSScreen.mainScreen; }
+@end
+
+#define NSPanel OffscreenPanel
 #import "Surface.m"
 #import "CaptionWords.h"
 #import "CaptionStream.m"
@@ -7,6 +29,9 @@
 #import "Phrases.m"
 #import "Host.m"
 #import "Controls.m"
+#undef NSPanel
+static BOOL disconnected;
+void disconnectForQuit(void) { disconnected = YES; }
 void releaseTranslations(void) {}
 void gc_stop(void) {}
 int smokeTest(NSString *path,NSUInteger n){return 1;}
@@ -25,9 +50,9 @@ static void testStreaming(void) {
     choice.target = @"he";
     gc_preview(0,0,true,true);
     if (!reduced) {
-        NSCAssert([original.stringValue isEqual:@"Could we move"],@"First preview phrase");
+        NSCAssert([original.stringValue isEqual:@"Could we move  ·  Preview"],@"First preview phrase");
         [previewStep fire];
-        NSCAssert([original.stringValue isEqual:@"Could we move the meeting"],@"Second preview phrase");
+        NSCAssert([original.stringValue isEqual:@"Could we move the meeting  ·  Preview"],@"Second preview phrase");
         [previewStep fire];
         [previewStep fire];
         NSCAssert(!previewStep,@"No lingering preview timer");
@@ -236,6 +261,41 @@ static void testToolbar(void) {
     gc_hide();
 }
 
+static void testPrivacy(void) {
+    float silence[320] = {0};
+    NSCAssert(!hasAudioSignal(silence,320),@"Digital silence");
+    silence[319] = .0001f;
+    NSCAssert(hasAudioSignal(silence,320),@"Quiet input remains available");
+    NSCAssert(!recentInput(0,100) && recentInput(100,1899) && !recentInput(100,1900),@"Activity cutoff");
+    [events removeAllObjects];
+    GlanceDelegate *delegate = GlanceDelegate.new;
+    live = NO;
+    captions = YES;
+    uint64_t now = gc_now();
+    inputActivity[0] = now;
+    postRecognition(Partial,0,@"delayed",now);
+    gc_show(UTF8(@"idle"),UTF8(@""),1,false,1,now,false,now,false);
+    NSCAssert(!panel.visible && !events.count && !timeout,@"Idle never accepts an old callback");
+    NSCAssert([delegate.quickMenu.itemArray.lastObject.title isEqual:@"Quit Glance"],@"Idle quit");
+    live = YES;
+    NSCAssert([delegate.quickMenu.itemArray.lastObject.title isEqual:@"Stop & Quit Glance"],@"Live quit");
+    postRecognition(Final,0,@"no signal",0);
+    gc_preview(1,0,false,true);
+    NSCAssert(!previewStep && !events.count && !panel.visible,@"No demo or zero-signal event while listening");
+    inputActivity[0] = now-2500;
+    inputActivity[1] = now;
+    gc_show(UTF8(@"old"),UTF8(@"late"),1,true,1,now,false,now,false);
+    NSCAssert(!panel.visible && !timeout,@"A hot microphone cannot revive a stale playback caption");
+    gc_show(UTF8(@"new"),UTF8(@""),1,false,2,now,false,now,true);
+    NSCAssert(panel.visible && timeout,@"Fresh speech remains visible");
+    postRecognition(Partial,1000,@"pending",now);
+    NSCAssert(events.count==1,@"New draft queued");
+    NSCAssert([delegate applicationShouldTerminate:NSApp]==NSTerminateNow,@"Quit never waits for decoder");
+    postRecognition(Partial,1000,@"after quit",now);
+    NSCAssert(disconnected && !events.count && !panel.visible && !compactPanel.visible &&
+        !tools.visible && !hover && !timeout && !previewStep,@"Disconnect, drop callbacks and hide all panels");
+}
+
 int main() {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -374,7 +434,9 @@ int main() {
         [events removeAllObjects];
         [compactPanel orderOut:nil];
         testWordIntervals();
+        inputActivity[0] = inputActivity[1] = gc_now();
         testFastSpeech();
+        inputActivity[0] = inputActivity[1] = gc_now();
         testToolbar();
         [choice chooseSource:@"en"];
         choice.target = @"he";
@@ -394,5 +456,6 @@ int main() {
         NSCAssert(!captionsEnabled() && live,@"Closing captions keeps listening");
         gc_hide();
         NSCAssert(!timeout, @"No timer after hiding");
+        testPrivacy();
     }
 }

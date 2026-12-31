@@ -155,7 +155,7 @@ static NSDictionary *typeStyle(CGFloat size, NSFontWeight weight, NSColor *ink) 
 static NSPopover *popover;
 @interface Controls : NSViewController
 @property BOOL compact;
-@property MenuAction *settings;
+@property MenuAction *settings, *quit;
 @property NSArray *expandedFrames;
 @property NSTextField *sourceLabel;
 @property MenuAction *captionToggle, *start, *sample, *clipButton, *save, *clear;
@@ -211,15 +211,16 @@ static NSPopover *popover;
     icon.frame = NSMakeRect(15,591,42,42);
     [self.view addSubview:icon];
     [self text:@"Glance" frame:NSMakeRect(63,612,125,19) size:15 color:0xf3f3f6];
-    _note = [self text:@"" frame:NSMakeRect(63,594,165,16) size:11 color:0xadadba];
-    MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(306,596,32,32) action:Quit];
-    quit.toolTip = @"Quit Glance";
-    [quit setAccessibilityLabel:quit.toolTip];
-    MenuAction *dashboard = [self button:@"" symbol:@"rectangle.topthird.inset.filled" frame:NSMakeRect(230,596,32,32) action:Quit];
+    _note = [self text:@"" frame:NSMakeRect(63,594,145,16) size:11 color:0xadadba];
+    _quit = [self button:@"Quit" symbol:@"power" frame:NSMakeRect(278,597,62,30) action:Quit];
+    _quit.danger = YES;
+    _quit.toolTip = @"Stop listening and quit Glance immediately";
+    [_quit setAccessibilityLabel:_quit.toolTip];
+    MenuAction *dashboard = [self button:@"" symbol:@"rectangle.topthird.inset.filled" frame:NSMakeRect(208,596,32,32) action:Quit];
     dashboard.action = @selector(openDashboard:);
     dashboard.toolTip = @"Open notch dashboard";
     [dashboard setAccessibilityLabel:dashboard.toolTip];
-    _settings = [self button:@"" symbol:@"slider.horizontal.3" frame:NSMakeRect(268,596,32,32) action:Quit];
+    _settings = [self button:@"" symbol:@"slider.horizontal.3" frame:NSMakeRect(242,596,32,32) action:Quit];
     _settings.action = @selector(changeSize:);
     [_settings setAccessibilityLabel:@"Show or hide settings"];
     _start = [self button:@"Start listening" symbol:@"waveform" frame:NSMakeRect(18,536,318,42) action:Toggle];
@@ -405,7 +406,7 @@ static NSPopover *popover;
     [NSUserDefaults.standardUserDefaults setInteger:sender.indexOfSelectedItem forKey:@"Microphone"];
     if (useMicrophone()) requestMicrophone(nil);
     refreshDashboard();
-    _idleNote = [inputName() stringByAppendingString:@" · On device"];
+    _idleNote = @"Listening off";
     [self refreshDownload];
 }
 - (void)changeEngine:(NSPopUpButton *)sender {
@@ -454,7 +455,7 @@ static NSPopover *popover;
     BOOL pivot = choice.enabled && (translationRoute(choice.source,choice.target).count == 2 ||
         ([choice.source isEqual:@"auto"] && translationRoute(@"he",choice.target).count == 2));
     _note.stringValue = _download ? _download.status : _downloadError ? @"Download failed · Hover for details" :
-        !ready ? @"Download once to use offline" : pivot ? @"On device · Via English" : _idleNote;
+        !ready ? @"Off · Download required" : pivot ? @"Off · Via English" : _idleNote;
 }
 
 - (void)cancelDownload {
@@ -591,9 +592,9 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
     controls.start.shortcut = hasShortcut ? @"⌥⌘G" : @"";
     controls.start.enabled = !finishing;
     controls.start.needsDisplay = YES;
-    controls.note.stringValue = finishing ? @"Finishing…" : starting ? @"Starting…" : live ?
+    controls.note.stringValue = finishing ? @"Off · Finishing text" : starting ? @"Starting…" : live ?
         ([@"Live · " stringByAppendingString:inputName()]) :
-        ([inputName() stringByAppendingString:@" · On device"]);
+        @"Listening off";
     controls.note.textColor = rgb(live ? 0xafa7ff : 0xadadba);
     controls.history.shortcut = live && !hasHistoryKey ? @"" : @"⌥⌘B";
     controls.history.enabled = captionsEnabled() && (review & CanPause) != 0;

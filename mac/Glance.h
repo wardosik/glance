@@ -21,6 +21,17 @@ static inline NSString *inputName(void) {
 void releaseTranslations(void);
 void requestMicrophone(void (^done)(BOOL));
 void gc_stop(void);
+void disconnectForQuit(void);
+void postRecognition(Action action, uint64_t channel, NSString *text, uint64_t activity);
+uint64_t gc_now(void);
+
+// Measure each input independently, before the decoder can queue a final
+// correction. Leave even quiet PCM untouched for recognition.
+static inline BOOL hasAudioSignal(const float *samples, NSUInteger count) {
+    for (NSUInteger i=0; i<count; i++)
+        if (fabsf(samples[i]) >= 1.f/32768.f) return YES;
+    return NO;
+}
 void gc_start(uint64_t lang);
 BOOL languagesReady(void);
 void downloadLanguages(NSButton *anchor);

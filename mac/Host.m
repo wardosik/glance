@@ -17,7 +17,7 @@ static CaptionPanel *panel, *compactPanel;
 static RestingNotch *island;
 static BOOL captions, micLine;
 static uint64_t lastSpeech;
-uint64_t gc_now(void);
+static uint64_t inputActivity[2];
 static uint64_t displayedIndex;
 static BOOL hasPhrase;
 
@@ -42,7 +42,7 @@ static NSUInteger position, language, lineCount;
 static NSScreen *screen;
 static EventHotKeyRef hotKey, historyKey, recallKey;
 static NSTimer *expiry;
-static BOOL recallDown, quitAfterFlush;
+static BOOL recallDown, toggleDown, quitting;
 static NSURLSessionDataTask *pendingCleanup;
 BOOL recallAvailable(void) { return recallKey != NULL; }
 bool gc_dual_input(void) { return bothInputs(); }
@@ -53,11 +53,16 @@ static NSString *string(const uint8_t *b, size_t n) {
     return [[NSString alloc] initWithBytes:b length:n encoding:NSUTF8StringEncoding] ?: @"";
 }
 
-void post(Action action, uint64_t arg, NSString *text) {
+static BOOL recentInput(uint64_t signal, uint64_t now) {
+    return signal && now >= signal && now-signal < 1800;
+}
+
+static void enqueue(Action action, uint64_t arg, NSString *text, uint64_t activity) {
+    if (quitting) return;
     NSCAssert(NSThread.isMainThread, @"Main thread required");
     if (action == Partial && [events.lastObject[1] unsignedLongLongValue] == arg && [events.lastObject.firstObject unsignedLongLongValue] == Partial)
         [events removeLastObject];
-    NSArray *event = @[@(action),@(arg),text ?: @""];
+    NSArray *event = @[@(action),@(arg),text ?: @"",@(activity)];
     if (action == Toggle && (live || starting)) {
         if (finishing || [events.firstObject[0] integerValue] == Toggle) return;
         [events insertObject:event atIndex:0];
@@ -65,6 +70,15 @@ void post(Action action, uint64_t arg, NSString *text) {
     if (events.count == 1)
         [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
             modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
+}
+
+void post(Action action, uint64_t arg, NSString *text) {
+    enqueue(action,arg,text,0);
+}
+
+void postRecognition(Action action, uint64_t channel, NSString *text, uint64_t activity) {
+    if (!activity || (!live && !starting)) return;
+    enqueue(action,channel,text,activity);
 }
 
 static NSTextField *label(CGFloat size, NSColor *color) {
@@ -468,7 +482,13 @@ static NSString *spokenKey(NSString *text) {
 
 void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t index,uint64_t stamp,bool paused,uint64_t speech,bool microphone) {
     @autoreleasepool {
-        if (finishing) return;
+        if (!live || finishing || quitting) return;
+        // Review is intentional. A translation, setting change or late final
+        // must not re-open the overlay after this input has gone quiet.
+        if (!paused && !recentInput(inputActivity[microphone],gc_now())) {
+            if (reading) gc_hide();
+            return;
+        }
         scheduleSilence(speech,paused);
         BOOL transition = hasPhrase && index != displayedIndex && !reading && !paused && panel.visible;
         BOOL manual = paused || reading;
@@ -507,6 +527,7 @@ void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t in
 // sample immediately, and starting a session cancels every remaining step.
 void gc_preview(uint64_t layout,uint64_t lang,bool translate,bool play) {
     @autoreleasepool {
+        if (live || starting || finishing || quitting) return;
         resetStreams();
         NSDictionary *samples = @{
             @"en": @[@"Could we move", @"the meeting", @"to Thursday?"],
@@ -537,7 +558,8 @@ void gc_preview(uint64_t layout,uint64_t lang,bool translate,bool play) {
         void (^show)(NSUInteger) = ^(NSUInteger step) {
             NSArray *prefix = [phrases subarrayWithRange:NSMakeRange(0, MIN(step,phrases.count))];
             NSString *second = reserve && step == count ? [translated componentsJoinedByString:@" "] : @"";
-            render([prefix componentsJoinedByString:@" "],second,animate,layout,reserve);
+            NSString *sample = [prefix componentsJoinedByString:@" "];
+            render([sample stringByAppendingString:@"  ·  Preview"],second,animate,layout,reserve);
         };
         show(animate ? 1 : count);
         if (!animate) return;
@@ -573,7 +595,10 @@ static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user)
             pressed = 0;
         }
     }
-    else if (down) post(Toggle,0,nil);
+    else {
+        if (down && !toggleDown) post(Toggle,0,nil);
+        toggleDown = down;
+    }
     return noErr;
 }
 
@@ -583,17 +608,49 @@ static GlanceDelegate *host;
 
 @implementation GlanceDelegate
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
-    if (!live && !starting && !finishing) { flushHistory(); return NSTerminateNow; }
-    quitAfterFlush = YES;
-    gc_stop();
-    return NSTerminateLater;
+    // AppKit can enter a nested run loop during termination. Never wait for
+    // a Stopped event in the outer Blood loop in order to leave that loop.
+    quitting = YES;
+    disconnectForQuit();
+    [pendingCleanup cancel];
+    pendingCleanup = nil;
+    [expiry invalidate];
+    gc_hide();
+    [compactPanel orderOut:nil];
+    [events removeAllObjects];
+    payload = nil;
+    flushHistory();
+    return NSTerminateNow;
+}
+- (void)stopFromMenu:(id)sender {
+    if ((live || starting) && !finishing) post(Toggle,0,nil);
+}
+- (void)openDashboard:(id)sender { toggleDashboard(); }
+- (NSMenu *)quickMenu {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Glance"];
+    BOOL capturing = (live || starting) && !finishing;
+    NSString *status = !capturing ? @"Listening off" : starting ? @"Starting…" :
+        [@"Listening · " stringByAppendingString:inputName()];
+    [menu addItemWithTitle:status action:nil keyEquivalent:@""];
+    if (capturing) {
+        NSMenuItem *stop = [menu addItemWithTitle:starting ? @"Cancel Start" : @"Stop Listening"
+                                           action:@selector(stopFromMenu:) keyEquivalent:@""];
+        stop.target = self;
+    }
+    [menu addItemWithTitle:@"Dashboard" action:@selector(openDashboard:) keyEquivalent:@""].target = self;
+    [menu addItem:NSMenuItem.separatorItem];
+    NSMenuItem *quit = [menu addItemWithTitle:capturing ? @"Stop & Quit Glance" : @"Quit Glance"
+                                      action:@selector(terminate:) keyEquivalent:@"q"];
+    quit.target = NSApp;
+    return menu;
 }
 - (void)applicationDidChangeScreenParameters:(NSNotification *)note { if (panel) showIsland(); }
 - (void)openControls:(NSButton *)sender {
     screen = item.button.window.screen ?: NSScreen.mainScreen;
     NSEvent *event = NSApp.currentEvent;
     if (event.type == NSEventTypeRightMouseUp || (event.modifierFlags & NSEventModifierFlagControl)) {
-        toggleDashboard();
+        NSMenu *menu = [self quickMenu];
+        [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSMinY(sender.bounds)) inView:sender];
         return;
     }
     if (island.expanded) [island expand:NO animated:NO];
@@ -683,7 +740,7 @@ uint64_t gc_open(void) {
         item.button.target = host;
         item.button.action = @selector(openControls:);
         [item.button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];
-        item.button.toolTip = @"Glance · Right-click for dashboard";
+        item.button.toolTip = @"Glance · Listening off · Right-click to quit";
         item.button.image = [NSImage imageWithSystemSymbolName:@"waveform" accessibilityDescription:@"Glance"];
         EventTypeSpec keys[] = {{kEventClassKeyboard,kEventHotKeyPressed},{kEventClassKeyboard,kEventHotKeyReleased}};
         InstallApplicationEventHandler(keyHandler,2,keys,NULL,NULL);
@@ -715,8 +772,11 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
         if (changed) {
             item.button.image = [NSImage imageWithSystemSymbolName:recording ? @"waveform.circle.fill" : @"waveform" accessibilityDescription:@"Glance"];
             item.button.contentTintColor = recording ? NSColor.systemIndigoColor : nil;
-            item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? ([@"Glance · " stringByAppendingString:inputName()]) : @"Glance · Right-click for dashboard";
-            if (preparing) gc_hide();
+            item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? ([@"Glance · " stringByAppendingString:inputName()]) : @"Glance · Listening off · Right-click to quit";
+            if (preparing) {
+                inputActivity[0] = inputActivity[1] = 0;
+                gc_hide();
+            }
             if (recording) {
                 beginHistory();
                 if (RegisterEventHotKey(kVK_ANSI_V,optionKey|shiftKey,(EventHotKeyID){'Glnc',3},
@@ -744,7 +804,12 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
             pendingCleanup = nil;
         }
 
-        if (finishing != stopping && stopping) { finishing = YES; gc_hide(); }
+        if (finishing != stopping && stopping) {
+            finishing = YES;
+            item.button.toolTip = @"Glance · Listening off · Finishing text";
+            item.button.contentTintColor = nil;
+            gc_hide();
+        }
         if (position != layout || language != lang || bilingual != showTranslation) {
             LanguageChoice.current.enabled = showTranslation;
             [LanguageChoice.current save];
@@ -781,19 +846,27 @@ Event gc_next(void) {
                 if (action == Hide && [event[1] unsignedLongLongValue] &&
                     [event[1] unsignedLongLongValue] != lastSpeech) continue;
                 if (action == Toggle && (live || starting)) gc_hide();
-                if (action == Partial && finishing) continue;
+                if (action == Partial || action == Final) {
+                    if (!live) continue;
+                    uint64_t signal = [event[3] unsignedLongLongValue];
+                    if (!signal || (action == Partial && (finishing || !recentInput(signal,gc_now())))) continue;
+                    inputActivity[[event[1] unsignedIntegerValue]>=1000] = signal;
+                }
                 NSString *value = event[2];
                 if (action == Final && live) recordWords(value,useMicrophone() && (!bothInputs() || [event[1] unsignedIntegerValue]>=1000));
                 if (action == Clear) { forgetSession(); [island clearText]; }
                 if (action == Stopped || action == Failed) {
                     noteActivity(action == Stopped ? @"Capture stopped" : @"Capture failed");
-                    if (quitAfterFlush) { flushHistory(); [NSApp replyToApplicationShouldTerminate:YES]; }
+                    captions = NO;
+                    inputActivity[0] = inputActivity[1] = 0;
+                    [island clearText];
+                    gc_hide();
                     historyChanged();
                 }
                 if (action == Partial || action == Final) {
                     value = captionPhrases(value);
                     // Feed the dashboard at recognition time even during caption review.
-                    if (live && !finishing) {
+                    if (live && !finishing && recentInput([event[3] unsignedLongLongValue],gc_now())) {
                         BOOL mic = useMicrophone() && (!bothInputs() || [event[1] unsignedIntegerValue]>=1000);
                         [island updateText:[value componentsSeparatedByString:@"\n"].lastObject microphone:mic];
                     }

@@ -25,6 +25,7 @@ typedef struct {
     AVAudioConverter *converter;
     AVAudioPCMBuffer *input, *output;
     BOOL running;
+    uint64_t lastSignal;
     Sound *secondary;
     __weak Sound *parent;
 }
@@ -74,7 +75,11 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
                     if (active==owner && owner->running) [owner end:error.localizedDescription]; });
                 return;
             }
-            if (output.frameLength) [decoder feed:output.floatChannelData[0] count:output.frameLength];
+            if (output.frameLength) {
+                const float *pcm = output.floatChannelData[0];
+                if (hasAudioSignal(pcm,output.frameLength)) lastSignal = gc_now();
+                [decoder feed:pcm count:output.frameLength];
+            }
         }
     }
 }
@@ -163,6 +168,23 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
     post(AudioReady,0,nil);
 }
 
+// The signal timestamp travels with the result. A delayed answer after
+// silence must not borrow activity from another input or a later session.
+- (void)prepareDecoder:(NSUInteger)language sharing:(Recognizer *)owner {
+    __weak Sound *weakSelf = self;
+    NSUInteger offset = owner ? 1000 : 0;
+    decoder = [[Recognizer alloc] initWithLanguage:language sharing:owner
+        output:^(BOOL final,NSUInteger lang,NSString *text) {
+            Sound *channel = weakSelf;
+            if (!channel || !channel->lastSignal) return;
+            uint64_t signal = channel->lastSignal;
+            dispatch_async(dispatch_get_main_queue(),^{
+                if (active == channel || (active && active->secondary == channel))
+                    postRecognition(final ? Final : Partial,offset+lang,text,signal);
+            });
+        }];
+}
+
 - (void)begin:(NSUInteger)language {
     running = YES;
     worker = dispatch_queue_create("glance.recognition", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0));
@@ -173,15 +195,8 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
         secondary->worker = worker;
     }
     dispatch_async(worker,^{
-        self->decoder = [[Recognizer alloc] initWithLanguage:language output:^(BOOL final,NSUInteger lang,NSString *text) {
-            dispatch_async(dispatch_get_main_queue(),^{ post(final ? Final : Partial,lang,text); });
-        }];
-        if (dual && self->decoder) {
-            self->secondary->decoder = [[Recognizer alloc] initWithLanguage:language sharing:self->decoder
-                output:^(BOOL final,NSUInteger lang,NSString *text) {
-                    dispatch_async(dispatch_get_main_queue(),^{ post(final ? Final : Partial,1000+lang,text); });
-                }];
-        }
+        [self prepareDecoder:language sharing:nil];
+        if (dual && self->decoder) [self->secondary prepareDecoder:language sharing:self->decoder];
         dispatch_async(dispatch_get_main_queue(),^{
             if (!self->running) return;
             if (!self->decoder || (dual && !self->secondary->decoder)) { [self end:@"Couldn’t load the language pack. Choose the language again to retry the download."]; return; }
@@ -221,11 +236,16 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
     decoder = nil;
 }
 
-- (void)end:(NSString *)error {
-    if (!running) return;
+- (BOOL)detachInputs {
+    if (!running) return NO;
     running = NO;
     [secondary disconnect];
     [self disconnect];
+    return YES;
+}
+
+- (void)end:(NSString *)error {
+    if (![self detachInputs]) return;
     dispatch_async(worker,^{
         [self->secondary finishChannel];
         [self finishChannel];
@@ -242,3 +262,10 @@ void gc_start(uint64_t language) {
     [active begin:language];
 }
 void gc_stop(void) { [active end:nil]; }
+
+// Quit is different from stopping a session to save its final words.
+// Disconnect synchronously and let process exit discard unfinished drafts.
+void disconnectForQuit(void) {
+    [active detachInputs];
+    active = nil;
+}
