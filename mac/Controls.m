@@ -311,6 +311,7 @@ static NSPopover *popover;
     sender.enabled = NO;
     [self populateModels:@[]];
     [sender itemAtIndex:0].title = @"Checking Ollama…";
+    noteActivity(@"Queried local Ollama for installed models");
     listModels(^(NSArray *names) {
         [self populateModels:names];
         sender.enabled = YES;
@@ -400,6 +401,7 @@ static NSPopover *popover;
         [[packs subarrayWithRange:NSMakeRange(0,_downloading.count)] isEqual:_downloading]) return;
     [self cancelDownload];
     if (!languagesReady()) {
+        noteActivity(@"Requested language files from Hugging Face");
         _downloading = packs;
         _download = LanguageDownload.new;
         [_download start:packs completion:^(NSString *error) {

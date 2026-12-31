@@ -18,6 +18,22 @@ static BOOL failed;
 static NSString * const service = @"com.nirtamir.glance.history.v1";
 static const double day = 86400;
 
+// Only fixed event descriptions, never transcript content, prompts or app names.
+static NSMutableArray *activity;
+void noteActivity(NSString *label) {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(),^{ noteActivity(label); });
+        return;
+    }
+    if (!activity) activity = NSMutableArray.array;
+    if (activity.count==12) [activity removeObjectAtIndex:0];
+    NSString *stamp = [NSDateFormatter localizedStringFromDate:NSDate.date dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterMediumStyle];
+    [activity addObject:[NSString stringWithFormat:@"%@    %@",stamp,label]];
+}
+NSString *recentActivity(void) {
+    return activity.count ? [activity.reverseObjectEnumerator.allObjects componentsJoinedByString:@"\n"] : @"No activity yet.";
+}
+
 NSInteger historyMode(void) {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     return [d objectForKey:@"HistoryMode"] ? [d integerForKey:@"HistoryMode"] : [d boolForKey:@"RollingHistory"];
@@ -97,6 +113,7 @@ static BOOL saveRow(NSDictionary *entry) {
 static void reportFailure(void) {
     if (failed) return;
     failed = YES;
+    noteActivity(@"Encrypted history unavailable");
     dispatch_async(dispatch_get_main_queue(),^{
         NSAlert *alert = NSAlert.new;
         alert.messageText = @"Glance can’t save history";
@@ -111,6 +128,7 @@ void maintainHistory(void) {
 }
 void beginHistory(void) {
     NSInteger selected = historyMode();
+    noteActivity([NSString stringWithFormat:@"Started · %@ · %@",inputName(),historyNotice()]);
     dispatch_async(storage(),^{
         mode = selected;
         session = selected==0 ? NSMutableArray.array : nil;
@@ -121,6 +139,7 @@ void beginHistory(void) {
     });
 }
 void markChapter(void) {
+    noteActivity(@"New chapter requested");
     dispatch_async(storage(),^{ chapter = 0; });
 }
 void forgetSession(void) {

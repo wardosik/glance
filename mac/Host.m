@@ -676,6 +676,7 @@ Event gc_next(void) {
                 if (action == Final && live) recordWords(value,useMicrophone() && (!bothInputs() || [event[1] unsignedIntegerValue]>=1000));
                 if (action == Clear) forgetSession();
                 if (action == Stopped || action == Failed) {
+                    noteActivity(action == Stopped ? @"Capture stopped" : @"Capture failed");
                     if (quitAfterFlush) { flushHistory(); [NSApp replyToApplicationShouldTerminate:YES]; }
                     historyChanged();
                 }
@@ -718,6 +719,7 @@ void gc_export(BYTES(bytes),bool save) {
         if (!save) {
             [NSPasteboard.generalPasteboard clearContents];
             if ([NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString]) {
+                noteActivity(@"Speech copied to clipboard");
                 confirmCopy();
                 if (!copyButton.hidden) {
                     [copyFeedback invalidate];
@@ -738,6 +740,7 @@ void gc_export(BYTES(bytes),bool save) {
             NSError *error = nil;
             if (![text writeToURL:dialog.URL atomically:YES encoding:NSUTF8StringEncoding error:&error])
                 alert(error.localizedDescription);
+            else noteActivity(@"Transcript saved to chosen file");
         }
     }
 }
@@ -776,6 +779,7 @@ static void offerCopy(NSString *text, NSString *reason) {
 }
 
 static void insertWords(id field, NSString *text) {
+    noteActivity(@"Requested insertion into focused field");
     if (AXUIElementSetAttributeValue((__bridge AXUIElementRef)field,kAXSelectedTextAttribute,
                                     (__bridge CFStringRef)text) != kAXErrorSuccess)
         offerCopy(text,@"This field doesn’t support direct insertion.");
@@ -794,6 +798,7 @@ void gc_insert(BYTES(bytes),BYTES(request)) {
         if (!requestLen) { insertWords(field,text); return; }
         id selection = attribute((__bridge AXUIElementRef)field,kAXSelectedTextRangeAttribute);
         __block __weak NSURLSessionDataTask *task;
+        noteActivity(@"Dictation sent to local Ollama");
         task = cleanSpeech([NSData dataWithBytes:request length:requestLen],^(NSString *result) {
             if (!pendingCleanup || task != pendingCleanup) return;
             pendingCleanup = nil;

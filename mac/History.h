@@ -3,6 +3,8 @@
 // Called from the main-thread event loop. Storage and Keychain access run on
 // one private queue. No audio, drafts or translations enter the archive.
 NSInteger historyMode(void);
+void noteActivity(NSString *label);
+NSString *recentActivity(void);
 void beginHistory(void);
 void recordWords(NSString *words, BOOL mic);
 void forgetSession(void);

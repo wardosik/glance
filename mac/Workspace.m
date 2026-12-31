@@ -90,6 +90,7 @@ static Workspace *workspace;
     w.contentView.layer.backgroundColor = w.backgroundColor.CGColor;
     [w center];
     [self label:@"Conversation history" at:NSMakeRect(20,533,280,28) size:21];
+    [self button:@"Activity" x:367 y:530 width:100 action:@selector(activity)];
     [self button:@"New chapter" x:476 y:530 width:125 action:@selector(mark)];
     [self button:@"Refresh" x:605 y:530 width:90 action:@selector(reload)];
     [self button:@"Delete history…" x:698 y:530 width:125 action:@selector(erase)];
@@ -137,6 +138,12 @@ static Workspace *workspace;
     _status = [self label:@"" at:NSMakeRect(20,16,805,24) size:12];
     _status.textColor = NSColor.systemMintColor;
     return self;
+}
+- (void)activity {
+    NSAlert *a = NSAlert.new;
+    a.messageText = @"Privacy activity";
+    a.informativeText = [NSString stringWithFormat:@"Last 12 events since launch, held in memory. Glance stores no raw audio files.\n\n%@",recentActivity()];
+    [a beginSheetModalForWindow:self.window completionHandler:nil];
 }
 - (void)mark {
     markChapter();
@@ -187,7 +194,11 @@ static Workspace *workspace;
         _body.textColor = NSColor.secondaryLabelColor;
         return;
     }
+    NSUInteger firstMatch = NSNotFound;
     for (NSDictionary *row in rows) {
+        if (firstMatch==NSNotFound && _query.stringValue.length &&
+            ([row[@"text"] localizedStandardContainsString:_query.stringValue] ||
+             [clockLabel(row[@"t"]) containsString:_query.stringValue])) firstMatch = result.length;
         BOOL mic = [row[@"mic"] boolValue];
         NSString *meta = [NSString stringWithFormat:@"%@   %@\n",clockLabel(row[@"t"]),mic ? @"MIC" : @"SYSTEM"];
         [result appendAttributedString:[[NSAttributedString alloc] initWithString:meta attributes:@{
@@ -200,7 +211,7 @@ static Workspace *workspace;
     }
     [_body.textStorage setAttributedString:result];
     [_body setSelectedRange:NSMakeRange(0,0)];
-    [_body scrollRangeToVisible:NSMakeRange(0,0)];
+    [_body scrollRangeToVisible:NSMakeRange(firstMatch == NSNotFound ? 0 : firstMatch,0)];
 }
 - (NSString *)context {
     NSRange selected = _body.selectedRange;
@@ -208,6 +219,7 @@ static Workspace *workspace;
 }
 - (void)copyBrief {
     NSString *brief = agentBrief(_prompt.stringValue,[self context]);
+    noteActivity(@"Agent brief copied to clipboard");
     [NSPasteboard.generalPasteboard clearContents];
     if ([NSPasteboard.generalPasteboard setString:brief forType:NSPasteboardTypeString])
         _status.stringValue = @"Question and transcript copied. Paste them into your agent to continue.";
@@ -235,6 +247,7 @@ static Workspace *workspace;
         if (response!=NSAlertSecondButtonReturn) return;
         NSString *target = [name.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (!target.length || [target hasPrefix:@"-"]) { self.status.stringValue = @"Enter a shortcut name."; return; }
+        noteActivity(@"Agent brief handed to Shortcuts");
         self.status.stringValue = @"Running shortcut…";
         // Do not put speech in a shell command, argv, temporary file or clipboard.
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
@@ -273,6 +286,7 @@ static Workspace *workspace;
     NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"model":model,@"prompt":agentBrief(_prompt.stringValue,context),
         @"stream":@NO,@"think":@NO,@"keep_alive":@0,@"options":@{@"num_predict":@700,@"temperature":@0}} options:0 error:nil];
     _ask.enabled = NO;
+    noteActivity(@"Question and excerpt sent to local Ollama");
     _status.stringValue = @"Waiting for Ollama…";
     __block __weak NSURLSessionDataTask *task;
     task = cleanSpeech(data,^(NSString *answer) {
@@ -312,7 +326,7 @@ static Workspace *workspace;
     [a addButtonWithTitle:@"Cancel"];
     [a addButtonWithTitle:@"Delete history"];
     if ([a runModal]!=NSAlertSecondButtonReturn) return;
-    eraseHistory(^(BOOL ok){ if (ok) [self reload]; else self.status.stringValue = @"Unable to delete history."; });
+    eraseHistory(^(BOOL ok){ if (ok) { noteActivity(@"Workspace history deleted"); [self reload]; } else self.status.stringValue = @"Unable to delete history."; });
 }
 - (void)windowWillClose:(NSNotification *)note {
     _generation++;
