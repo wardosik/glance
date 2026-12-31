@@ -229,3 +229,14 @@ test "silence skips the old line but preserves it for history" {
     translated(mut s, s.lines[0].id, "משפט ישן.", 18200)
     assert s.lines[1].translation.is_empty() && s.lines[1].text == "משפט חדש"
 }
+
+test "a target switch invalidates the old language even while paused" {
+    let s = Session { listening: true }
+    let jobs = ingest(mut s, "Hello.", 0, true, false, 1000)
+    translated(mut s, jobs[0].id, "שלום", 1100)
+    navigate(mut s, 17, false, 1200)
+    choose_target(mut s, 3)
+    assert translated(mut s, jobs[0].id, "שלום", 1250) == 0
+    assert s.held.translation.is_empty() && s.lines[0].translation.is_empty()
+    assert s.lines[0].text == "Hello."
+}

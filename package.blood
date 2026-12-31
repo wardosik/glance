@@ -6,7 +6,7 @@ Package {
     ffi: Ffi {
         symbols: ["gc_*"]
         macos: Link {
-            c_sources: ["mac/Host.m", "mac/History.m", "mac/Workspace.m", "mac/LocalModel.m", "mac/PanelMotion.m", "mac/CaptionStream.m", "mac/CaptionFlow.m", "mac/Phrases.m", "mac/Notch.m", "mac/Surface.m", "mac/Controls.m", "mac/Languages.m", "mac/Speech.m", "mac/Audio.m"]
+            c_sources: ["mac/Host.m", "mac/History.m", "mac/Workspace.m", "mac/LocalModel.m", "mac/PanelMotion.m", "mac/CaptionStream.m", "mac/CaptionFlow.m", "mac/Phrases.m", "mac/Notch.m", "mac/Surface.m", "mac/Controls.m", "mac/Dictionary.m", "mac/Languages.m", "mac/Speech.m", "mac/Audio.m"]
             include_dirs: ["mac", ".deps/tinyasr/include"]
             lib_dirs: ["build", ".deps/tinyasr/target/release"]
             c_flags: ["-fobjc-arc"]

@@ -19,5 +19,10 @@ checkout() {
 checkout tinyasr dkaraush/tinyasr c2e03f26442ab2e4b9e14c3919a85eede2f86d84
 checkout ct2 OpenNMT/CTranslate2 9682411cc1fe1251617838ea02e70fa91112159b
 checkout sp google/sentencepiece 31646a467d2051eb904e0b45de3a73e91fe1c1e3
+# Retry a blank first decode sooner without changing full beam width or
+# the normal cadence once words arrive. Verify against the pinned source.
+if ! git -C .deps/tinyasr apply --reverse --check ../../scripts/first-draft.patch 2>/dev/null; then
+  git -C .deps/tinyasr apply ../../scripts/first-draft.patch
+fi
 (cd .deps/tinyasr && cargo build --offline --release --features c-api)
 bash scripts/native.sh

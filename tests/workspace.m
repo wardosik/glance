@@ -1,4 +1,5 @@
 #import "History.m"
+#import "Dictionary.m"
 #import "../mac/Workspace.m"
 NSString *selectedModel(void) { return nil; }
 int main(void) {
@@ -6,6 +7,24 @@ int main(void) {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [NSApp finishLaunching];
+        compileRules(@{@"pablo sanchez":@"Pablo Sánchez", @"pablo":@"Pablo", @"acme":@"ACME"});
+        NSCAssert([applyTerms(@"pablo sanchez at Acme, not AcmeLabs.") isEqual:@"Pablo Sánchez at ACME, not AcmeLabs."],@"Longest exact term wins");
+        compileRules(@{});
+        learning=YES;
+        observeTerms(@"Testing testing testing");
+        observeTerms(@"Testing again");
+        NSCAssert(!suggestedWords().count,@"One vote per line");
+        observeTerms(@"Testing again");
+        NSCAssert([suggestedWords() containsObject:@"testing"],@"Session suggestions");
+        WordBook *dictionary = WordBook.new;
+        [dictionary refresh];
+        NSCAssert(dictionary.suggestions.enabled && dictionary.suggestions.numberOfItems==2,@"Review repeated words");
+        [dictionary.suggestions selectItemAtIndex:1];
+        [dictionary select:dictionary.suggestions];
+        NSCAssert([dictionary.heard.stringValue isEqual:@"testing"] && !rules.count,@"Suggestion is not committed until approved");
+        resetSuggestions();
+        NSCAssert(!suggestedWords().count,@"Stop forgets candidates");
+        learning=NO;
         // Use neither a user's database nor a persistent Keychain item.
         NSDictionary *attrs = @{(__bridge id)kSecAttrKeyType:(__bridge id)kSecAttrKeyTypeECSECPrimeRandom,
                                 (__bridge id)kSecAttrKeySizeInBits:@256};
@@ -73,6 +92,11 @@ int main(void) {
         NSCAssert(test.ranges.count==3,@"Filter both topics by input");
         [test windowWillClose:[NSNotification notificationWithName:NSWindowWillCloseNotification object:test.window]];
         NSCAssert(!test.rows && !test.body.string.length && !test.cards.subviews.count,@"Clear hidden speech");
+        NSCAssert(replaceRow(rows[1],@"Thursday is fine."),@"Archive edit");
+        NSCAssert(!replaceRow(rows[1],@"Stale edit"),@"No stale overwrite");
+        NSCAssert([readRows(now,&invalid)[1][@"text"] isEqual:@"Thursday is fine."],@"Encrypted update survives reload");
+        session=[@[rows[0]] mutableCopy];
+        NSCAssert(replaceRow(rows[0],@"Local edit") && [session[0][@"text"] isEqual:@"Local edit"],@"Session edit");
         sqlite3_close(database);
         CFRelease(privateKey);
         CFRelease(publicKey);

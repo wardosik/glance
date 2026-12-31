@@ -73,6 +73,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
                 if (!final && token != __atomic_load_n(&latestDraft, __ATOMIC_ACQUIRE)) return;
                 NSString *result = translateText(input,code,target);
                 dispatch_async(dispatch_get_main_queue(), ^{
+                    if (![LanguageChoice.current.target isEqual:target] || !LanguageChoice.current.enabled) return;
                     if (result.length) post(Translated, token, result);
                     else if ([LanguageChoice.current.target isEqual:target] && LanguageChoice.current.enabled &&
                              token == __atomic_load_n(&latestDraft, __ATOMIC_ACQUIRE))
@@ -112,7 +113,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     CFTypeRef info = IOPSCopyPowerSourcesInfo();
     BOOL battery = info && CFEqual(IOPSGetProvidingPowerSourceType(info),CFSTR(kIOPSBatteryPowerValue));
     if (info) CFRelease(info);
-    BOOL conserve = mode == 2 || (mode == 0 && (battery || NSProcessInfo.processInfo.lowPowerModeEnabled));
+    BOOL conserve = mode == 2 || (mode == 0 && (!bothInputs() || battery || NSProcessInfo.processInfo.lowPowerModeEnabled));
     automatic = language == 2;
     if (language >= speechCodes().count) return nil;
     for (int i=0; i<(automatic ? 2 : 1); i++) {
@@ -178,12 +179,12 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
 
 - (void)feed:(const float *)pcm count:(NSUInteger)n {
     // Only skip sustained digital silence, never threshold quiet speech.
-    // Give the decoder eight seconds to commit and settle first.
+    // Allow the longest end-of-turn timeout (three seconds) plus margin.
     if (n && !pcm[0]) {
         NSUInteger i=1;
         while (i<n && pcm[i]==0) i++;
         if (i==n) {
-            if (zeroFrames>=8*16000) return;
+            if (zeroFrames>=4*16000) return;
             zeroFrames+=n;
         } else zeroFrames=0;
     } else zeroFrames=0;

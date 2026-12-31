@@ -239,6 +239,13 @@ static void testToolbar(void) {
         NSCAssert(surface.tileAlpha != oldAlpha && panel.alphaValue==1,@"Only background changes");
         [buttons[2] performClick:nil];
         [buttons[2] performClick:nil];
+        [buttons[2] performClick:nil];
+    }
+    if (controls.opacity.enabled) {
+        controls.opacity.doubleValue = 0;
+        [controls adjustOpacity:controls.opacity];
+        NSCAssert(surface.tileAlpha==0 && captionOpacity()==0 && original.shadow && panel.alphaValue==1,@"Clear background with readable text");
+        setCaptionOpacity(oldAlpha);
     }
     updateHover(NSZeroPoint);
     NSCAssert(!tools.visible,@"Leave to dismiss");
@@ -325,7 +332,7 @@ int main() {
             @{@"name":@"alias",@"remote_host":@"elsewhere"}]}) isEqual:@[@"tiny"]]),@"Exclude remote models");
         prepareControls();
         NSCAssert(!captions && controls.compact,@"Dashboard first");
-        NSCAssert(controls.sourceMenu.numberOfItems == 3 && controls.engine.numberOfItems == 3,@"Input and recognition choices");
+        NSCAssert(controls.sourceMenu.segmentCount == 3 && controls.engine.numberOfItems == 3,@"Input and recognition choices");
         NSCAssert(!selectedModel(),@"Raw recall by default");
         [controls populateModels:@[@"tiny"]];
         [controls.models selectItemAtIndex:1];
@@ -338,6 +345,11 @@ int main() {
         updateControls(NO,NO,NO,YES,NO,0,2,YES,0,NO);
         NSCAssert([controls.languages.title isEqual:@"Spanish"] && [controls.targets.title isEqual:@"English"],@"Selected pair");
         NSCAssert([controls.targets indexOfItemWithRepresentedObject:@"es"] < 0,@"No same-language translation");
+        NSCAssert(!controls.sourceMenu.hidden && !controls.translate.hidden && !controls.opacity.hidden,@"Common controls are visible immediately");
+        for (NSControl *control in @[controls.sourceMenu, controls.translate, controls.opacity]) {
+            NSView *hit = [controls.view hitTest:NSMakePoint(NSMidX(control.frame),NSMidY(control.frame))];
+            NSCAssert(hit == control || [hit isDescendantOf:control], @"Quick control is clickable");
+        }
         snap(controls.view,@"build/controls.png");
         [controls changeSize:nil];
         NSCAssert(!controls.compact && !controls.engine.hidden,@"Expose all controls");
@@ -362,6 +374,23 @@ int main() {
         [controls act:controls.clear];
         NSCAssert(events.count == 1 && [events[0][0] integerValue] == Clear, @"Confirmed clear");
         updateControls(YES,NO,NO,YES,YES,0,2,YES,0,YES);
+        NSCAssert(controls.translate.enabled && controls.targets.enabled && controls.sourceMenu.enabled,@"Switch inputs and translation during capture");
+        controls.translate.state = NSControlStateValueOff;
+        [controls act:controls.translate];
+        NSCAssert(!choice.enabled && [events.lastObject[0] integerValue]==Translate,@"Switch off during live transcription");
+        if (languagesReady() && [requiredPacks(choice.source,choice.target) filteredArrayUsingPredicate:
+                [NSPredicate predicateWithBlock:^BOOL(NSString *pack,NSDictionary *bindings) { return !packInstalled(pack); }]].count == 0) {
+            controls.translate.state = NSControlStateValueOn;
+            [controls act:controls.translate];
+            NSCAssert(choice.enabled && !controls.liveDownload && [events.lastObject[0] integerValue]==Translate,@"Switch on installed translation during capture");
+        }
+        NSInteger currentInput = controls.sourceMenu.selectedSegment;
+        controls.sourceMenu.selectedSegment = (currentInput+1)%3;
+        [controls changeInput:controls.sourceMenu];
+        NSCAssert(controls.proposedInput && !controls.pendingInput && controls.sourceMenu.selectedSegment==currentInput,@"Keep active source until explicit stop");
+        [controls changeInput:controls.sourceMenu];
+        NSCAssert(!controls.proposedInput && !controls.pendingInput,@"Cancel the switch by reselecting the active input");
+        NSCAssert(controls.previous.hidden && controls.next.hidden,@"No navigation arrows while live");
         NSCAssert(controls.history.enabled && !controls.clipButton.enabled,@"Freeze the first draft without exporting it");
         updateControls(YES,NO,NO,YES,YES,0,2,YES,3,YES);
         [controls act:controls.history];
@@ -410,9 +439,24 @@ int main() {
         NSCAssert(!compactPanel.canBecomeKeyWindow && !compactPanel.hasShadow,@"No focus or shadow");
         NSCAssert(!island.trackingAreas.count,@"No expansion on hover");
         snap(island,@"build/compact.png");
-        [island expand:YES animated:NO];
+        NSButton *handleButton = notchHandle.contentView.subviews.firstObject;
+        [handleButton performClick:nil];
+        NSCAssert(island.expanded && !notchHandle.visible,@"Chevron opens the dashboard");
         [island layoutSubtreeIfNeeded];
         snap(island,@"build/island.png");
+        [island mouseDown:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:1 clickCount:1 pressure:1]];
+        [compactPanel resignKeyWindow];
+        NSCAssert(island.expanded,@"Background and focus changes leave dashboard open");
+        for (NSString *word in @[@"First draft",@"Morning review",@"We have a new build.",@"Can you check the audio?",@"The transcript looks good.",@"I’ll send the release notes."])
+            [island commitLine:word microphone:[word hasPrefix:@"I"] || [word hasPrefix:@"Can"]];
+        [island choose:(NSButton *)[island viewWithTag:4]];
+        NSCAssert(island.showingRecent && island.expanded,@"Recent opens inline");
+        snap(island,@"build/recent.png");
+        [island choose:(NSButton *)[island viewWithTag:1]];
+        NSCAssert(island.expanded && captions,@"Captions toggle keeps dashboard pinned");
+        [island choose:(NSButton *)[island viewWithTag:1]];
+        [island choose:(NSButton *)[island viewWithTag:4]];
+        NSCAssert(!island.showingRecent && island.expanded,@"Return to two lines");
         NSCAssert(NSMaxY(compactPanel.frame)==island.topEdge && !compactPanel.ignoresMouseEvents,@"Island pinned at top");
         [compactPanel cancelOperation:nil];
         NSCAssert(!island.expanded && compactPanel.ignoresMouseEvents && NSEqualRects(compactPanel.frame,island.collapsed),@"Escape immediately restores pass-through");

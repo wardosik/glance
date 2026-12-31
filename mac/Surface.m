@@ -36,10 +36,10 @@ static NSBezierPath *notchPath(NSRect bounds) {
     if (!_docked) {
         NSBezierPath *tile = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect,0.5,0.5)
                                                          xRadius:14 yRadius:14];
-        CGFloat opacity = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency ? 1 : (_tileAlpha ?: .94);
+        CGFloat opacity = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency ? 1 : _tileAlpha;
         [[NSColor colorWithSRGBRed:0.05 green:0.05 blue:0.065 alpha:opacity] setFill];
         [tile fill];
-        [[NSColor colorWithWhite:1 alpha:0.17] setStroke];
+        [[NSColor colorWithWhite:1 alpha:MIN(0.17,opacity)] setStroke];
         [tile stroke];
         BOOL mic = [_mode isEqual:@"Mic"];
         NSString *symbol = _reviewing ? @"pause.fill" : mic ? @"mic.fill" : @"speaker.wave.2.fill";
@@ -47,7 +47,7 @@ static NSBezierPath *notchPath(NSRect bounds) {
         NSImage *icon = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:_mode];
         [[icon imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[tint]]]
             drawInRect:NSMakeRect(13,NSMidY(rect)-8,16,16)];
-        if (_floating) {
+        if (_floating && opacity>0) {
             [[NSColor colorWithWhite:1 alpha:0.32] setFill];
             [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMidX(rect)-14,NSHeight(rect)-8,28,3)
                                              xRadius:1.5 yRadius:1.5] fill];
@@ -132,8 +132,11 @@ static NSBezierPath *notchPath(NSRect bounds) {
 @implementation RestingNotch {
     NSArray<NSButton *> *_buttons;
     NSTextField *_recent, *_incoming;
-    NSString *_last;
-    BOOL _lastMic;
+    NSString *_last, *_previous;
+    BOOL _lastMic, _previousMic, _showingRecent;
+    NSMutableArray<NSAttributedString *> *_log;
+    NSArray<NSTextField *> *_rows;
+    NSDateFormatter *_clock;
     NSTimer *_expiry;
 }
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -142,9 +145,9 @@ static NSBezierPath *notchPath(NSRect bounds) {
     self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     self.wantsLayer = YES;
     NSMutableArray *items = NSMutableArray.array;
-    NSArray *titles = @[@"Topics",@"Add live captions",@"",@"Start"];
-    NSArray *icons = @[@"square.grid.2x2",@"captions.bubble",@"bookmark",@"play.fill"];
-    for (NSInteger i=0;i<4;i++) {
+    NSArray *titles = @[@"Topics",@"Captions",@"",@"Start",@"Recent",@""];
+    NSArray *icons = @[@"square.grid.2x2",@"captions.bubble",@"bookmark",@"play.fill",@"list.bullet",@"chevron.up"];
+    for (NSInteger i=0;i<6;i++) {
         DashboardButton *b = [DashboardButton new];
         b.target = self;
         b.action = @selector(choose:);
@@ -154,11 +157,25 @@ static NSBezierPath *notchPath(NSRect bounds) {
         b.bordered = NO;
         b.contentTintColor = i==0 ? NSColor.systemMintColor : NSColor.whiteColor;
         b.hidden = YES;
+        if (i==5) { b.toolTip = @"Collapse dashboard"; [b setAccessibilityLabel:b.toolTip]; }
         if (i==2) { b.toolTip = @"Start a new chapter"; [b setAccessibilityLabel:b.toolTip]; }
         [self addSubview:b];
         [items addObject:b];
     }
     _buttons = items;
+    _log = NSMutableArray.array;
+    NSMutableArray *lines = NSMutableArray.array;
+    for (NSInteger i=0;i<5;i++) {
+        NSTextField *line = [NSTextField labelWithString:@""];
+        line.lineBreakMode = NSLineBreakByTruncatingTail;
+        line.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+        line.textColor = NSColor.secondaryLabelColor;
+        line.wantsLayer = YES;
+        line.hidden = YES;
+        [lines addObject:line];
+        [self addSubview:line];
+    }
+    _rows = lines;
     _recent = [NSTextField labelWithString:@""];
     _incoming = [NSTextField labelWithString:@""];
     for (NSTextField *field in @[_recent,_incoming]) {
@@ -169,8 +186,48 @@ static NSBezierPath *notchPath(NSRect bounds) {
     }
     return self;
 }
+- (BOOL)showingRecent { return _showingRecent; }
+- (void)renderRows {
+    for (NSUInteger i=0;i<_rows.count;i++) {
+        NSTextField *row = _rows[i];
+        if (i<_log.count) row.attributedStringValue = _log[_log.count-i-1];
+        else row.stringValue = !i ? @"Finalized phrases will appear here" : @"";
+    }
+}
+- (void)forgetRecent {
+    [_log removeAllObjects];
+    [self renderRows];
+}
+- (void)commitLine:(NSString *)text microphone:(BOOL)mic {
+    if (!text.length) return;
+    if (!_clock) { _clock = NSDateFormatter.new; _clock.dateFormat = @"HH:mm:ss"; }
+    NSString *stamp = [_clock stringFromDate:NSDate.date];
+    NSString *tag = [NSString stringWithFormat:@"%@   %@   ",stamp,mic ? @"MIC" : @"MAC"];
+    NSMutableAttributedString *line = [[NSMutableAttributedString alloc] initWithString:tag attributes:@{
+        NSForegroundColorAttributeName:mic ? NSColor.systemMintColor : [NSColor colorWithSRGBRed:.75 green:.71 blue:1 alpha:1],
+        NSFontAttributeName:[NSFont monospacedSystemFontOfSize:10 weight:NSFontWeightMedium]}];
+    [line appendAttributedString:[[NSAttributedString alloc] initWithString:text attributes:@{
+        NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
+        NSForegroundColorAttributeName:[NSColor colorWithWhite:.91 alpha:1]}]];
+    if (_log.count==5) [_log removeObjectAtIndex:0];
+    [_log addObject:line];
+    if (_expanded && _showingRecent) {
+        [self renderRows];
+        if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+            CABasicAnimation *slide = [CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
+            slide.fromValue = @7;
+            slide.toValue = @0;
+            slide.duration = .13;
+            for (NSTextField *v in _rows) [v.layer addAnimation:slide forKey:@"recent"];
+        }
+    }
+}
 - (void)refresh {
-    _buttons[1].title = _captions ? @"Hide live captions" : @"Add live captions";
+    if (_listening && !_expanded && _hasCutout) [_handle orderFrontRegardless];
+    else [_handle orderOut:nil];
+    _buttons[4].contentTintColor = _showingRecent ? NSColor.systemMintColor : NSColor.whiteColor;
+    _buttons[1].title = _captions ? @"Hide CC" : @"Captions";
+    _buttons[1].toolTip = _captions ? @"Hide live captions" : @"Open live captions";
     _buttons[1].contentTintColor = _captions ? NSColor.systemMintColor : [NSColor colorWithSRGBRed:.78 green:.75 blue:1 alpha:1];
     _buttons[2].enabled = _listening && !_busy;
     _buttons[2].contentTintColor = _buttons[2].enabled ? NSColor.whiteColor : NSColor.disabledControlTextColor;
@@ -181,7 +238,7 @@ static NSBezierPath *notchPath(NSRect bounds) {
     if (!_listening || !_last.length) {
         [_expiry invalidate];
         _expiry = nil;
-        _last = nil;
+        _last = _previous = nil;
         _recent.alphaValue = .92;
         _recent.stringValue = _privacy ?: @"";
         _incoming.stringValue = _listening ? @"Listening for speech…" : @"Ready to transcribe";
@@ -219,32 +276,40 @@ static NSBezierPath *notchPath(NSRect bounds) {
     BOOL move = _last.length && (_lastMic!=mic || (![words hasPrefix:_last] && ![_last hasPrefix:words] &&
         ![[words componentsSeparatedByString:@" "].firstObject isEqual:[_last componentsSeparatedByString:@" "].firstObject]));
     if (move) {
-        _recent.attributedStringValue = _incoming.attributedStringValue;
+        _previous = _last;
+        _previousMic = _lastMic;
+        if (_expanded) _recent.attributedStringValue = _incoming.attributedStringValue;
         if (_expanded && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
             for (NSTextField *field in @[_recent,_incoming]) {
                 CABasicAnimation *up = [CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
                 up.fromValue = @(-17); up.toValue = @0;
-                up.duration = .34;
+                up.duration = .14;
                 up.timingFunction = [CAMediaTimingFunction functionWithControlPoints:.18 :.8 :.3 :1];
                 [field.layer addAnimation:up forKey:@"roll"];
                 CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
                 fade.fromValue = field==_recent ? @1 : @0;
                 fade.toValue = field==_recent ? @.52 : @1;
-                fade.duration = .34;
+                fade.duration = .14;
                 [field.layer addAnimation:fade forKey:@"fade"];
             }
         }
-    } else if (!_last.length) _recent.stringValue = @"";
-    _recent.alphaValue = .52;
+    } else if (!_last.length && _expanded) _recent.stringValue = @"";
     _last = words;
     _lastMic = mic;
+    // Keep only the two strings while folded. Avoid text measurement and
+    // attributed-string layout on every recognition callback.
+    if (!_expanded) return;
+    _recent.alphaValue = .52;
+    _incoming.attributedStringValue = [self formattedLine:words microphone:mic];
+}
+- (NSAttributedString *)formattedLine:(NSString *)words microphone:(BOOL)mic {
     NSString *label = mic ? @"MIC   " : @"MAC   ";
     NSMutableAttributedString *line = [[NSMutableAttributedString alloc] initWithString:label attributes:@{
         NSForegroundColorAttributeName:mic ? NSColor.systemMintColor : [NSColor colorWithSRGBRed:.75 green:.71 blue:1 alpha:1],
         NSFontAttributeName:[NSFont monospacedSystemFontOfSize:10 weight:NSFontWeightBold]}];
     // Keep the source badge even when a long phrase fills the available width.
     NSFont *font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
-    CGFloat room = MAX(460,self.cameraWidth+310)-2*shoulder-90;
+    CGFloat room = MAX(474,self.cameraWidth+310)-2*shoulder-90;
     if ([words sizeWithAttributes:@{NSFontAttributeName:font}].width>room) {
         NSUInteger lo=0, hi=words.length;
         while (lo<hi) {
@@ -257,19 +322,39 @@ static NSBezierPath *notchPath(NSRect bounds) {
     }
     [line appendAttributedString:[[NSAttributedString alloc] initWithString:words attributes:@{
         NSForegroundColorAttributeName:NSColor.whiteColor,NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium]}]];
-    _incoming.attributedStringValue = line;
+    return line;
 }
-- (void)choose:(NSButton *)button { if (_action) _action(button.tag); }
+- (void)choose:(NSButton *)button {
+    if (button.tag == 5) { [self expand:NO animated:NO]; return; }
+    if (button.tag == 4) {
+        _showingRecent = !_showingRecent;
+        if (_showingRecent) [self renderRows];
+        [self refresh];
+        [self expand:YES animated:YES];
+        return;
+    }
+    if (_action) _action(button.tag);
+}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
-- (void)mouseDown:(NSEvent *)event { [self expand:NO animated:NO]; }
+- (void)mouseDown:(NSEvent *)event { /* Only the chevron and Escape collapse the panel. */ }
 - (void)expand:(BOOL)open animated:(BOOL)animated {
+    if (open && !_expanded && _last.length) {
+        if (_previous.length) _recent.attributedStringValue = [self formattedLine:_previous microphone:_previousMic];
+        else _recent.stringValue = @"";
+        _incoming.attributedStringValue = [self formattedLine:_last microphone:_lastMic];
+    }
     _expanded = open;
+    if (!open) {
+        _showingRecent = NO;
+        _recent.stringValue = _incoming.stringValue = @"";
+    }
+    [self refresh];
     NSWindow *window = self.window;
     window.ignoresMouseEvents = !open;
     [self.layer removeAnimationForKey:@"dashboard"];
     NSRect frame = _collapsed;
     if (open) {
-        frame.size = NSMakeSize(MAX(460,self.cameraWidth+310),self.menuHeight+94);
+        frame.size = NSMakeSize(MAX(474,self.cameraWidth+310),self.menuHeight+86+(_showingRecent ? 112 : 0));
         frame.origin = NSMakePoint(round(NSMidX(_collapsed)-NSWidth(frame)/2),_topEdge-NSHeight(frame));
     } else {
         // Release the full hit area immediately, even during a rapid open/close.
@@ -298,14 +383,20 @@ static NSBezierPath *notchPath(NSRect bounds) {
     CGFloat width = NSWidth(self.bounds)-2*shoulder-32, x = shoulder+16;
     BOOL hidden = !_expanded || NSHeight(self.bounds)<self.menuHeight+86;
     _recent.hidden = _incoming.hidden = hidden;
-    _recent.frame = NSMakeRect(x+4,69,MAX(1,width-8),17);
+    CGFloat lift = _showingRecent ? 112 : 0;
+    _recent.frame = NSMakeRect(x+4,64+lift,MAX(1,width-8),17);
     _recent.alphaValue = _last ? .52 : .92;
-    _incoming.frame = NSMakeRect(x+4,49,MAX(1,width-8),18);
-    CGFloat widths[] = {94,MAX(1,width-94-36-84-18),36,84};
-    for (NSButton *b in _buttons) {
+    _incoming.frame = NSMakeRect(x+4,45+lift,MAX(1,width-8),18);
+    for (NSUInteger i=0;i<_rows.count;i++) {
+        _rows[i].hidden = hidden || !_showingRecent;
+        _rows[i].frame = NSMakeRect(x+4,132-21*i,MAX(1,width-8),17);
+    }
+    CGFloat widths[] = {78,MAX(1,width-78-31-68-80-31-20),31,68,80,31};
+    for (NSNumber *tag in @[@4,@0,@1,@2,@3,@5]) {
+        NSButton *b = _buttons[tag.integerValue];
         b.hidden = hidden;
-        b.frame = NSMakeRect(x,11,widths[b.tag],31);
-        x += widths[b.tag]+6;
+        b.frame = NSMakeRect(x,9,widths[b.tag],31);
+        x += widths[b.tag]+4;
     }
 }
 - (void)drawRect:(NSRect)dirty {

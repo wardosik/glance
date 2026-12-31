@@ -291,3 +291,20 @@ priv fn review_state(s: Session) -> u64 {
     if s.reviewing && s.scroll_review && s.position == 0 { flags += 16 }
     flags
 }
+
+// A token is valid only for the language pair that issued it.
+priv fn choose_target(mut s: Session, target: u64) {
+    if s.target == target { return }
+    s.target = target
+    s.held.id = 0
+    s.held.translation = ""
+    for i in 0..s.lines.len() {
+        s.lines[i].id = 0
+        s.lines[i].requested = ""
+        s.lines[i].shown = ""
+        s.lines[i].translation = ""
+        s.lines[i].guaranteed = false
+        s.lines[i].last_request = 0
+        s.lines[i].translated_at = 0
+    }
+}

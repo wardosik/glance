@@ -74,7 +74,8 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         s.target = Mac.target()
         if s.previewing { display(mut s) }
     } else if e.kind == 4 {
-        s.translate = !s.translate
+        choose_target(mut s, Mac.target())
+        s.translate = Mac.translating()
         if s.listening && s.translate && !s.lines.is_empty() {
             let i = std.num.min(s.cursor, s.lines.len() - 1)
             if s.lines[i].source != s.target && s.lines[i].translation.is_empty() {

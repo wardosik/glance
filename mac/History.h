@@ -14,3 +14,4 @@ void eraseHistory(void (^done)(BOOL));
 void flushHistory(void);
 void historyChanged(void);
 void historyAppended(NSDictionary *row);
+void reviseWords(NSDictionary *original, NSString *words, void (^done)(BOOL));

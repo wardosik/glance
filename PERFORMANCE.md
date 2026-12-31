@@ -1,5 +1,22 @@
 # Glance workspace measurements
 
+## Dashboard and streaming 0.9.0
+
+On an M4 Pro I ran three single-input English fixtures once per configuration, with 20 ms blocks paced at playback speed. Adaptive uses the one-thread setting for single input. Fast uses three threads. No microphone, UI rendering, translation or LLM was involved. The first draft is the first nonempty callback after playback starts with the model loaded. It includes any leading silence and says little about the delay of subsequent words.
+
+| Clip | Mode | First draft | CPU seconds (user + system) | Peak physical memory |
+| --- | --- | ---: | ---: | ---: |
+| Fast, 9.785 s | Adaptive | 504 ms | 2.44 | 147 MiB |
+| Fast, 9.785 s | Fast | 514 ms | 4.32 | 141 MiB |
+| Plan, 8.05 s | Adaptive | 352 ms | 2.12 | 142 MiB |
+| Plan, 8.05 s | Fast | 345 ms | 3.61 | 149 MiB |
+| Speech, 11 s | Adaptive | 882 ms | 2.83 | 172 MiB |
+| Speech, 11 s | Fast | 876 ms | 5.03 | 176 MiB |
+
+The six final CLI outputs matched the earlier build byte for byte. This is a regression check on three clips. It provides no general accuracy estimate. The fast clip needed 480 ms of audio for the first draft, down from 640 ms. The [decoder patch](scripts/first-draft.patch) retries a blank early pass sooner while preserving the beam width and normal refresh interval once words appear. On that clip the one-thread run used more CPU time than the previous one-thread run. We kept the faster first draft. The folded notch defers text measurement until opened, and the decoder skips digital zeroes after four seconds of sustained silence.
+
+TinyASR runs its current model format on CPU. The presence of a Neural Engine in the machine does not establish performance or power savings. A compatible Core ML model would need [device-level profiling](https://developer.apple.com/documentation/coreml/analyzing-a-core-ml-model-s-performance-in-xcode) and accuracy comparisons on matching audio.
+
 ## Live captions 0.8.2
 
 Live display follows the latest recognition result without the previous 1.5–3.5 second wait per phrase. Tests cover bursts, revisions, late translations, manual review, hover controls, size, opacity, stop priority, close and silence.

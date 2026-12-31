@@ -98,6 +98,7 @@ static NSColor *shade(unsigned rgb) {
 @property NSView *cards;
 @property NSScrollView *logView;
 @property NSURLSessionDataTask *job;
+@property NSButton *correct;
 @property NSInteger generation;
 @property BOOL rebuilding, follow;
 @end
@@ -172,7 +173,13 @@ static Workspace *workspace;
     _latest = [self button:@"↓  Latest" x:656 y:582 width:96 action:@selector(goLatest)];
     [self button:@"＋ New chapter" x:758 y:582 width:130 action:@selector(mark)];
     _heading = [self label:@"" at:NSMakeRect(294,523,590,34) size:23];
-    _metadata = [self label:@"" at:NSMakeRect(294,497,590,19) size:12];
+    _metadata = [self label:@"" at:NSMakeRect(294,497,472,19) size:12];
+    _correct = [self button:@"Correct…" x:773 y:491 width:115 action:@selector(correctSelection)];
+    _correct.toolTip = @"Select words within one transcript line to edit them";
+    _correct.hidden = YES;
+    NSButton *terms = [self button:@"Dictionary" x:144 y:582 width:110 action:@selector(openTerms)];
+    terms.toolTip = @"Personal spellings and repeated words";
+    _tabs.toolTip = @"New sessions, bookmarks, three minutes of silence, topic changes and 15-minute sections create chapters.";
     NSScrollView *left = [[NSScrollView alloc] initWithFrame:NSMakeRect(10,68,250,377)];
     _list = [NSTableView new];
     [_list addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"Chapter"]];
@@ -252,6 +259,55 @@ static Workspace *workspace;
     return cell;
 }
 - (BOOL)timeline { return _tabs.selectedSegment==1 && _all.state==NSControlStateValueOn; }
+- (void)openTerms { showDictionary(); }
+- (void)correctSelection {
+    NSRange selection = _body.selectedRange;
+    if (!selection.length) { _status.stringValue=@"Select a word or phrase in the transcript to correct it."; return; }
+    NSUInteger index = [_ranges indexOfObjectPassingTest:^BOOL(NSValue *value,NSUInteger i,BOOL *stop){
+        return NSEqualRanges(NSIntersectionRange(selection,value.rangeValue),selection);
+    }];
+    if (index==NSNotFound) { _status.stringValue=@"Select text inside one line, without its timestamp."; return; }
+    NSRange local = NSMakeRange(selection.location-[_ranges[index] rangeValue].location,selection.length);
+    NSDictionary *row = [_body.textStorage attribute:@"GlanceRow" atIndex:selection.location effectiveRange:nil];
+    if (!row) return;
+    NSString *before = [_body.string substringWithRange:selection];
+    NSAlert *alert = NSAlert.new;
+    alert.messageText=@"Correct transcript";
+    alert.informativeText=@"Edits update this workspace entry. Live captions, previous exports and the original capture buffer stay unchanged.";
+    NSView *view=[[NSView alloc] initWithFrame:NSMakeRect(0,0,344,65)];
+    NSTextField *field=[[NSTextField alloc] initWithFrame:NSMakeRect(0,36,344,27)];
+    field.stringValue=before;
+    field.automaticTextCompletionEnabled=NO;
+    [view addSubview:field];
+    NSButton *learn=[NSButton checkboxWithTitle:@"Remember in my dictionary on this Mac" target:nil action:nil];
+    learn.frame=NSMakeRect(0,0,344,25);
+    learn.enabled=before.length<=64;
+    learn.state=learn.enabled && suggestTerms();
+    [view addSubview:learn];
+    alert.accessoryView=view;
+    [alert addButtonWithTitle:@"Save correction"];
+    [alert addButtonWithTitle:@"Cancel"];
+    alert.window.initialFirstResponder=field;
+    [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result){
+        NSString *after=field.stringValue;
+        if (result!=NSAlertFirstButtonReturn || !after.length || [after isEqual:before]) return;
+        NSString *text=[row[@"text"] stringByReplacingCharactersInRange:local withString:after];
+        [self saveEdit:row text:text before:before after:after learn:learn.state==NSControlStateValueOn];
+    }];
+}
+- (void)saveEdit:(NSDictionary *)row text:(NSString *)text before:(NSString *)before after:(NSString *)after learn:(BOOL)learn {
+    reviseWords(row,text,^(BOOL ok) {
+        if (!ok) { self.status.stringValue=@"The line is no longer available or could not be updated."; return; }
+        BOOL saved=!learn || rememberTerm(before,after);
+        [self reload];
+        if (!saved) {
+            NSAlert *alert=NSAlert.new;
+            alert.messageText=@"Transcript saved. Dictionary unchanged.";
+            alert.informativeText=@"Check Keychain access and use at most 64 characters per term.";
+            [alert beginSheetModalForWindow:self.window completionHandler:nil];
+        }
+    });
+}
 - (void)selectionChanged:(NSNotification *)note {
     BOOL enabled = self.selection.count && (!self.timeline || _body.selectedRange.length);
     _brief.enabled = _shortcut.enabled = enabled;
@@ -344,7 +400,7 @@ static Workspace *workspace;
     spacing.paragraphSpacingBefore=4;
     spacing.paragraphSpacing=14;
     [result appendAttributedString:[[NSAttributedString alloc] initWithString:[words stringByAppendingString:@"\n"]
-        attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:15],NSParagraphStyleAttributeName:spacing,
+        attributes:@{@"GlanceRow":row, NSFontAttributeName:[NSFont systemFontOfSize:15],NSParagraphStyleAttributeName:spacing,
         NSForegroundColorAttributeName:shade(found ? 0xffd69d : 0xededf6)}]];
     return found;
 }
@@ -373,6 +429,7 @@ static Workspace *workspace;
 }
 - (void)renderChapter {
     _all.hidden = _tabs.selectedSegment!=1;
+    _correct.hidden = _all.hidden;
     NSArray *rows = self.selection;
     NSMutableIndexSet *starts = NSMutableIndexSet.indexSet;
     if (self.timeline) {

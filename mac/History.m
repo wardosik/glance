@@ -95,19 +95,56 @@ static BOOL prune(double now) {
     return ok;
 }
 
-static BOOL saveRow(NSDictionary *entry) {
+static BOOL writeRow(NSDictionary *entry, sqlite3_int64 rowID) {
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:entry format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
     if (!data || !keys(YES)) return NO;
     NSData *sealed = CFBridgingRelease(SecKeyCreateEncryptedData(publicKey,
         kSecKeyAlgorithmECIESEncryptionCofactorX963SHA256AESGCM,(__bridge CFDataRef)data,NULL));
     if (!sealed) return NO;
     sqlite3_stmt *stmt = NULL;
-    BOOL ok = sqlite3_prepare_v2(database,"INSERT INTO entries VALUES (?,?)",-1,&stmt,NULL)==SQLITE_OK &&
+    const char *sql = rowID ? "UPDATE entries SET t=?,sealed=? WHERE rowid=?" : "INSERT INTO entries VALUES (?,?)";
+    BOOL ok = sqlite3_prepare_v2(database,sql,-1,&stmt,NULL)==SQLITE_OK &&
         sqlite3_bind_double(stmt,1,[entry[@"t"] doubleValue])==SQLITE_OK &&
         sqlite3_bind_blob(stmt,2,sealed.bytes,(int)sealed.length,SQLITE_TRANSIENT)==SQLITE_OK &&
-        sqlite3_step(stmt)==SQLITE_DONE;
+        (!rowID || sqlite3_bind_int64(stmt,3,rowID)==SQLITE_OK) &&
+        sqlite3_step(stmt)==SQLITE_DONE && sqlite3_changes(database)==1;
     sqlite3_finalize(stmt);
     return ok;
+}
+
+static BOOL saveRow(NSDictionary *entry) { return writeRow(entry,0); }
+
+// Edits never recreate a row cleared or expired while the editor was open.
+static BOOL replaceRow(NSDictionary *original,NSString *words) {
+    if (!words.length || !original) return NO;
+    NSMutableDictionary *updated = original.mutableCopy;
+    updated[@"text"] = words;
+    if (session) {
+        NSUInteger i = [session indexOfObject:original];
+        if (i!=NSNotFound) { session[i] = updated.copy; return YES; }
+    }
+    double stamp = [original[@"t"] doubleValue];
+    if (!database || stamp < NSDate.date.timeIntervalSince1970-day || !keys(NO)) return NO;
+    sqlite3_stmt *stmt=NULL;
+    if (sqlite3_prepare_v2(database,"SELECT rowid,sealed FROM entries WHERE t=?",-1,&stmt,NULL)!=SQLITE_OK) return NO;
+    sqlite3_bind_double(stmt,1,stamp);
+    sqlite3_int64 found=0;
+    while (sqlite3_step(stmt)==SQLITE_ROW) {
+        NSData *sealed=[NSData dataWithBytes:sqlite3_column_blob(stmt,1) length:sqlite3_column_bytes(stmt,1)];
+        NSData *plain=CFBridgingRelease(SecKeyCreateDecryptedData(privateKey,
+            kSecKeyAlgorithmECIESEncryptionCofactorX963SHA256AESGCM,(__bridge CFDataRef)sealed,NULL));
+        NSDictionary *row=plain ? [NSPropertyListSerialization propertyListWithData:plain options:0 format:nil error:nil] : nil;
+        if ([row isEqual:original]) { found=sqlite3_column_int64(stmt,0); break; }
+    }
+    sqlite3_finalize(stmt);
+    return found && writeRow(updated,found);
+}
+
+void reviseWords(NSDictionary *original, NSString *words, void (^done)(BOOL)) {
+    dispatch_async(storage(),^{
+        BOOL ok=replaceRow(original,words);
+        dispatch_async(dispatch_get_main_queue(),^{ done(ok); });
+    });
 }
 
 static void reportFailure(void) {

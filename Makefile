@@ -8,7 +8,7 @@ RES := $(APP)/Contents/Resources
 .PHONY: all check test test-overlay test-site clean zip run
 all: $(APP)/Contents/_CodeSignature/CodeResources
 
-.deps/ready: scripts/deps.sh scripts/native.sh
+.deps/ready: scripts/first-draft.patch scripts/deps.sh scripts/native.sh
 	bash scripts/deps.sh
 	touch $@
 
@@ -46,7 +46,7 @@ test: check all
 	bash tests/smoke.sh
 
 test-overlay: all
-	clang -Wall -Werror -fobjc-arc -DGLANCE_TEST -framework AVFoundation -Imac tests/overlay.m mac/History.m mac/Workspace.m -lsqlite3 -framework Security mac/LocalModel.m mac/Languages.m -lz -framework ApplicationServices -framework AppKit -framework Carbon -framework QuartzCore -framework CoreGraphics -o build/overlay-test
+	clang -Wall -Werror -fobjc-arc -DGLANCE_TEST -framework AVFoundation -Imac tests/overlay.m mac/History.m mac/Workspace.m -lsqlite3 -framework Security mac/Dictionary.m mac/LocalModel.m mac/Languages.m -lz -framework ApplicationServices -framework AppKit -framework Carbon -framework QuartzCore -framework CoreGraphics -o build/overlay-test
 	build/overlay-test
 
 test-site:

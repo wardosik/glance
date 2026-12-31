@@ -15,6 +15,7 @@ typedef struct { uint64_t kind, arg; } Event;
 static NSStatusItem *item;
 static CaptionPanel *panel, *compactPanel;
 static RestingNotch *island;
+static NSPanel *notchHandle;
 static BOOL captions, micLine;
 static uint64_t lastSpeech;
 static uint64_t inputActivity[2];
@@ -148,9 +149,8 @@ static void setType(NSInteger points) {
             break;
         }
         case 2:
-            surface.tileAlpha = surface.tileAlpha > .8 ? .70 : surface.tileAlpha > .50 ? .40 : .94;
-            [prefs setDouble:surface.tileAlpha forKey:@"CaptionOpacity"];
-            surface.needsDisplay = YES;
+            surface.tileAlpha = surface.tileAlpha > .8 ? .70 : surface.tileAlpha > .50 ? .40 : surface.tileAlpha > .1 ? 0 : .94;
+            setCaptionOpacity(surface.tileAlpha);
             break;
         case 3: post(reading ? ReturnToLive : LookBack,0,nil); break;
         case 4:
@@ -165,6 +165,20 @@ static void setType(NSInteger points) {
 }
 @end
 
+static void applyBackground(double value) {
+    surface.tileAlpha = MAX(0,MIN(1,value));
+    BOOL clear = surface.tileAlpha < .5 && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+    panel.hasShadow = !clear;
+    NSShadow *shadow = nil;
+    if (clear) {
+        shadow = NSShadow.new;
+        shadow.shadowColor = NSColor.blackColor;
+        shadow.shadowBlurRadius = 3;
+        shadow.shadowOffset = NSMakeSize(0,-1);
+    }
+    original.shadow = translation.shadow = shadow;
+    surface.needsDisplay = YES;
+}
 static void prepareTools(void) {
     tools = [[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,220,34)
         styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel
@@ -208,10 +222,18 @@ static void prepareTools(void) {
     [bar addSubview:sizeValue];
     NSInteger size = [NSUserDefaults.standardUserDefaults integerForKey:@"CaptionSize"];
     setType(size>=12 && size<=24 ? size : 15);
-    double alpha = [NSUserDefaults.standardUserDefaults doubleForKey:@"CaptionOpacity"];
-    surface.tileAlpha = alpha>=.4 && alpha<=1 ? alpha : .94;
+    applyBackground(captionOpacity());
 }
 
+double captionOpacity(void) {
+    NSNumber *alpha = [NSUserDefaults.standardUserDefaults objectForKey:@"CaptionOpacity"];
+    return alpha && alpha.doubleValue>=0 && alpha.doubleValue<=1 ? alpha.doubleValue : .94;
+}
+void setCaptionOpacity(double value) {
+    applyBackground(value);
+    [NSUserDefaults.standardUserDefaults setDouble:surface.tileAlpha forKey:@"CaptionOpacity"];
+    syncCaptions();
+}
 static void updateHover(NSPoint mouse) {
     NSRect tile = panel.frame, area = panel.screen.visibleFrame;
     BOOL inside = NSPointInRect(mouse,tile) ||
@@ -291,10 +313,7 @@ static void resetStreams(void) {
 @implementation DashboardPanel
 - (BOOL)canBecomeKeyWindow { return island.expanded; }
 - (void)cancelOperation:(id)sender { [island expand:NO animated:NO]; }
-- (void)resignKeyWindow {
-    [super resignKeyWindow];
-    if (island.expanded) [island expand:NO animated:NO];
-}
+- (void)openNotch:(id)sender { toggleDashboard(); }
 @end
 
 void toggleDashboard(void) {
@@ -317,24 +336,42 @@ static void showIsland(void) {
         compactPanel.animationBehavior = NSWindowAnimationBehaviorNone;
         island = [[RestingNotch alloc] initWithFrame:NSZeroRect];
         island.action = ^(NSInteger index) {
-            [island expand:NO animated:NO];
             if (index == 0) showWorkspace();
             if (index == 1) toggleCaptions();
             if (index == 2) markChapter();
             if (index == 3 && !finishing) post(Toggle,0,nil);
         };
         compactPanel.contentView = island;
+        notchHandle = [[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,23,20)
+            styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel
+            backing:NSBackingStoreBuffered defer:NO];
+        notchHandle.level = compactPanel.level;
+        notchHandle.collectionBehavior = compactPanel.collectionBehavior;
+        notchHandle.backgroundColor = NSColor.clearColor;
+        notchHandle.hidesOnDeactivate = notchHandle.hasShadow = notchHandle.opaque = NO;
+        notchHandle.animationBehavior = NSWindowAnimationBehaviorNone;
+        NSButton *button = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"chevron.down.circle.fill"
+            accessibilityDescription:@"Open live transcript"] target:compactPanel action:@selector(openNotch:)];
+        button.bordered = NO;
+        button.contentTintColor = NSColor.systemMintColor;
+        button.toolTip = @"Glance · Recent speech and controls";
+        button.frame = notchHandle.contentView.bounds;
+        [notchHandle.contentView addSubview:button];
+        island.handle = notchHandle;
     }
     NSScreen *display = NSScreen.mainScreen;
     for (NSScreen *d in NSScreen.screens) if (d.safeAreaInsets.top>0) { display=d; break; }
     CGFloat top = display.safeAreaInsets.top;
     CGFloat camera = top ? NSWidth(display.frame)-NSWidth(display.auxiliaryTopLeftArea)-NSWidth(display.auxiliaryTopRightArea) : 0;
+    island.hasCutout = top >= 20 && camera > 0;
+    if (island.hasCutout) [notchHandle setFrameOrigin:NSMakePoint(NSMinX(display.auxiliaryTopRightArea)+1,
+        round(NSMaxY(display.frame)-top/2-10))];
     island.cameraWidth = MAX(camera,166);
     island.menuHeight = MAX(top,29);
     island.topEdge = top ? NSMaxY(display.frame) : NSMaxY(display.visibleFrame);
     // Sit just under the physical cutout. No menu or toolbar sized hit region.
     island.collapsed = NSMakeRect(round(NSMidX(display.frame)-24),island.topEdge-top-2,48,2);
-    [island expand:NO animated:NO];
+    [island expand:island.expanded animated:NO];
     refreshDashboard();
 }
 BOOL captionsEnabled(void) { return captions; }
@@ -483,6 +520,11 @@ static NSString *spokenKey(NSString *text) {
 void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t index,uint64_t stamp,bool paused,uint64_t speech,bool microphone) {
     @autoreleasepool {
         if (!live || finishing || quitting) return;
+        static NSString *shownTarget;
+        if (![shownTarget isEqual:LanguageChoice.current.target]) {
+            rawTarget = nil;
+            shownTarget = LanguageChoice.current.target;
+        }
         // Review is intentional. A translation, setting change or late final
         // must not re-open the overlay after this input has gone quiet.
         if (!paused && !recentInput(inputActivity[microphone],gc_now())) {
@@ -617,6 +659,7 @@ static GlanceDelegate *host;
     [expiry invalidate];
     gc_hide();
     [compactPanel orderOut:nil];
+    [notchHandle orderOut:nil];
     [events removeAllObjects];
     payload = nil;
     flushHistory();
@@ -653,7 +696,6 @@ static GlanceDelegate *host;
         [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSMinY(sender.bounds)) inView:sender];
         return;
     }
-    if (island.expanded) [island expand:NO animated:NO];
     showControls(sender);
 }
 - (void)windowDidMove:(NSNotification *)notification {
@@ -736,6 +778,7 @@ uint64_t gc_open(void) {
         NSApp.delegate = host;
         [NSApp finishLaunching];
         item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+        loadDictionary();
         prepareControls();
         item.button.target = host;
         item.button.action = @selector(openControls:);
@@ -778,6 +821,8 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
                 gc_hide();
             }
             if (recording) {
+                [island forgetRecent];
+                resetSuggestions();
                 beginHistory();
                 if (RegisterEventHotKey(kVK_ANSI_V,optionKey|shiftKey,(EventHotKeyID){'Glnc',3},
                                         GetApplicationEventTarget(),0,&recallKey) != noErr) recallKey = NULL;
@@ -853,17 +898,23 @@ Event gc_next(void) {
                     inputActivity[[event[1] unsignedIntegerValue]>=1000] = signal;
                 }
                 NSString *value = event[2];
+                if (action == Final || action == Partial) value = applyTerms(value);
+                if (action == Final && !finishing) observeTerms(value);
                 if (action == Final && live) recordWords(value,useMicrophone() && (!bothInputs() || [event[1] unsignedIntegerValue]>=1000));
-                if (action == Clear) { forgetSession(); [island clearText]; }
+                if (action == Clear) { forgetSession(); resetSuggestions(); [island clearText]; [island forgetRecent]; }
                 if (action == Stopped || action == Failed) {
                     noteActivity(action == Stopped ? @"Capture stopped" : @"Capture failed");
+                    resetSuggestions();
                     captions = NO;
                     inputActivity[0] = inputActivity[1] = 0;
                     [island clearText];
+                    [island forgetRecent];
                     gc_hide();
                     historyChanged();
                 }
                 if (action == Partial || action == Final) {
+                    if (action == Final && !finishing && historyMode()!=1)
+                        [island commitLine:value microphone:useMicrophone() && (!bothInputs() || [event[1] unsignedIntegerValue]>=1000)];
                     value = captionPhrases(value);
                     // Feed the dashboard at recognition time even during caption review.
                     if (live && !finishing && recentInput([event[3] unsignedLongLongValue],gc_now())) {
