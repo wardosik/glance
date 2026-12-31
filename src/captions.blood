@@ -8,6 +8,7 @@ priv struct Line {
     source: u64 = 0
     seen: u64 = 0
     updated: u64 = 0
+    microphone: bool = false
     id: u64 = 0
     requested: str = ""
     shown: str = ""
@@ -32,6 +33,7 @@ priv struct Session {
     entered: u64 = 0
     last_speech: u64 = 0
     held: Line = Line {}
+    mic_draft: Line = Line {}
     listening: bool = false
     starting: bool = false
     reviewing: bool = false
@@ -73,18 +75,25 @@ priv fn request_line(mut s: Session, i: u64, text: str, complete: bool, now: u64
 // Phrases arrive together so a single recognizer change is applied atomically.
 // Keep translation clocks and IDs for unchanged clauses, including punctuation
 // already committed by the decoder while the next clause was on screen.
-priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more: bool, now: u64) -> Vec<Request> {
+priv fn ingest(mut s: Session, text: str, channel: u64, final_line: bool, more: bool, now: u64) -> Vec<Request> {
     let jobs: Vec<Request> = []
     if text.is_empty() { return jobs }
+    // Dual capture uses distinct streams. Bind every draft to its input so
+    // matching words on the other input never inherit its translation token.
+    let language = channel % 1000
+    let microphone = channel >= 1000
+    if microphone {
+        s.mic_draft = if final_line { Line {} } else { Line { text: text.clone(), updated: now } }
+    }
     let parts = text.split("\n")
     let start = s.committed
     let end = start + parts.len()
     let first_change = end
     for i in start..end {
         let part = parts[i - start]
-        if i == s.lines.len() { s.lines.push(Line { seen: now, source: language }) }
+        if i == s.lines.len() { s.lines.push(Line { seen: now, source: language, microphone }) }
         let complete = final_line || i + 1 < end
-        if s.lines[i].source != language { s.lines[i] = Line { seen: now, source: language } }
+        if s.lines[i].source != language || s.lines[i].microphone != microphone { s.lines[i] = Line { seen: now, source: language, microphone } }
         if s.lines[i].text != part {
             if i < first_change { first_change = i }
         }
@@ -112,7 +121,7 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
     }
     // An ASR commit can cover just the first clause of a longer draft.
     // Preserve the next clause until the matching partial revises it.
-    let split = more && end < s.lines.len() && s.lines[end].source == language
+    let split = more && end < s.lines.len() && s.lines[end].source == language && s.lines[end].microphone == microphone
     // A partial that repeats just the preceding clause must not rewind the
     // overlay. Keep the current draft until a correction or commit arrives.
     if !final_line && first_change == end && s.visible && end <= s.cursor { return jobs }
@@ -177,6 +186,7 @@ priv fn transcript(s: Session) -> str {
 priv fn reset(mut s: Session) {
     // Keep the generation counter across sessions to reject late translations.
     s.lines = []
+    s.mic_draft = Line {}
     s.committed = 0
     s.cursor = 0
     s.paired = false
@@ -206,7 +216,7 @@ priv fn can_pair(s: Session) -> bool {
     if s.cursor + 1 >= s.committed { return false }
     let a = s.lines[s.cursor]
     let b = s.lines[s.cursor + 1]
-    if s.entered < a.seen + 2000 || a.source != b.source || !compact(a.text, b.text) { return false }
+    if s.entered < a.seen + 2000 || a.source != b.source || a.microphone != b.microphone || !compact(a.text, b.text) { return false }
     if a.source == s.target { return true }
     a.shown == a.text && b.shown == b.text && !a.translation.is_empty() &&
         !b.translation.is_empty() && compact(a.translation, b.translation)

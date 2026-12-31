@@ -23,6 +23,7 @@ priv extern service Mac {
     fn now() -> u64 = "gc_now"
     fn export_text(text: [u8], save: bool) = "gc_export"
     fn insert(text: [u8], request: [u8]) = "gc_insert"
+    fn dual_input() -> bool = "gc_dual_input"
     fn rolling() -> bool = "gc_rolling"
     fn alert(text: [u8]) = "gc_alert"
 }
@@ -88,7 +89,8 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
     } else if e.kind == 6 || e.kind == 7 {
         Mac.export_text(transcript(s), e.kind == 7)
     } else if e.kind == 26 && s.listening && !s.stopping {
-        let words = recent(s, Mac.now(), e.arg)
+        let now = Mac.now()
+        let words = if Mac.dual_input() { dictation(s, now, e.arg) } else { recent(s, now, e.arg) }
         Mac.insert(words, cleanup_request(payload(), words))
     } else if e.kind == 28 && s.listening && !s.stopping {
         let words = recent(s, Mac.now(), e.arg)

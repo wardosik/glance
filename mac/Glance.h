@@ -10,7 +10,13 @@ typedef NS_ENUM(uint64_t, Action) {
 };
 void post(Action action, uint64_t arg, NSString *text);
 static inline BOOL useMicrophone(void) {
-    return [NSUserDefaults.standardUserDefaults boolForKey:@"Microphone"];
+    return [NSUserDefaults.standardUserDefaults integerForKey:@"Microphone"] != 0;
+}
+static inline BOOL bothInputs(void) {
+    return [NSUserDefaults.standardUserDefaults integerForKey:@"Microphone"] == 2;
+}
+static inline NSString *inputName(void) {
+    return bothInputs() ? @"System + mic" : useMicrophone() ? @"Microphone" : @"System audio";
 }
 void releaseTranslations(void);
 void gc_stop(void);
@@ -20,6 +26,8 @@ void downloadLanguages(NSButton *anchor);
 int smokeTest(NSString *path, NSUInteger language);
 
 @interface Recognizer : NSObject
+- (instancetype)initWithLanguage:(NSUInteger)language sharing:(Recognizer *)owner
+                         output:(void (^)(BOOL final, NSUInteger source, NSString *text))output;
 - (instancetype)initWithLanguage:(NSUInteger)language
                          output:(void (^)(BOOL final, NSUInteger source, NSString *text))output;
 - (void)feed:(const float *)pcm count:(NSUInteger)count;

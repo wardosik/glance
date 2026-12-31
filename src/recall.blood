@@ -20,9 +20,25 @@ priv fn recent(s: Session, now: u64, window: u64) -> str {
     std.text.join(parts, " ")
 }
 
+// System audio must not slip into dictation when both tracks are active.
+priv fn dictation(s: Session, now: u64, window: u64) -> str {
+    let parts: Vec<str> = []
+    let first = first_recent(s, now, window)
+    if first < s.committed {
+        for i in first..s.committed {
+            if s.lines[i].microphone { parts.push(s.lines[i].text.clone()) }
+        }
+    }
+    if !s.mic_draft.text.is_empty() && s.mic_draft.updated + window >= now {
+        parts.push(std.text.join(s.mic_draft.text.split("\n"), " "))
+    }
+    std.text.join(parts, " ")
+}
+
 // Only the opt-in rolling session discards history. Keep translation IDs
 // stable across compaction. Release a paused snapshot when it ages out.
 priv fn expire(mut s: Session, now: u64, window: u64) -> bool {
+    if now > s.mic_draft.updated + window { s.mic_draft = Line {} }
     let count = first_recent(s, now, window)
     if count == 0 { return false }
     if count == s.lines.len() {

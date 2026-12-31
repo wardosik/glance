@@ -24,6 +24,8 @@ typedef struct {
     AVAudioConverter *converter;
     AVAudioPCMBuffer *input, *output;
     BOOL running;
+    Sound *secondary;
+    __weak Sound *parent;
 }
 @end
 
@@ -64,7 +66,8 @@ static void receive(Ring *r, const AudioBufferList *list) {
                 return self->input;
             }];
             if (error) {
-                dispatch_async(dispatch_get_main_queue(), ^{ if (active==self && self->running) [self end:error.localizedDescription]; });
+                dispatch_async(dispatch_get_main_queue(), ^{ Sound *owner = self->parent ?: self;
+                    if (active==owner && owner->running) [owner end:error.localizedDescription]; });
                 return;
             }
             if (output.frameLength) [decoder feed:output.floatChannelData[0] count:output.frameLength];
@@ -127,7 +130,7 @@ static void receive(Ring *r, const AudioBufferList *list) {
     return AudioDeviceStart(aggregate,proc);
 }
 
-// Use one input at a time so dictation never needs a second decoder.
+// Separate input rings and resamplers. Both sessions share model weights on one serial worker.
 - (void)startMicrophone {
     mic = AVAudioEngine.new;
     AVAudioInputNode *node = mic.inputNode;
@@ -135,7 +138,7 @@ static void receive(Ring *r, const AudioBufferList *list) {
     if (!format.channelCount || format.commonFormat != AVAudioPCMFormatFloat32 ||
         format.interleaved || ![self setupBuffers:format.sampleRate]) {
         mic = nil;
-        [self end:@"No compatible microphone. Check Sound settings."];
+        [(parent ?: self) end:@"No compatible microphone. Check Sound settings."];
         return;
     }
     __weak Sound *weakSelf = self;
@@ -147,8 +150,12 @@ static void receive(Ring *r, const AudioBufferList *list) {
     }];
     NSError *error = nil;
     if (![mic startAndReturnError:&error]) {
-        [self end:error.localizedDescription ?: @"Microphone unavailable."];
+        [(parent ?: self) end:error.localizedDescription ?: @"Microphone unavailable."];
         return;
+    }
+    if (parent) {
+        OSStatus status = [parent connect];
+        if (status) { [parent end:@"System audio unavailable. Check Screen & System Audio Recording access."]; return; }
     }
     post(AudioReady,0,nil);
 }
@@ -156,18 +163,30 @@ static void receive(Ring *r, const AudioBufferList *list) {
 - (void)begin:(NSUInteger)language {
     running = YES;
     worker = dispatch_queue_create("glance.recognition", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0));
+    BOOL dual = bothInputs();
+    if (dual) {
+        secondary = Sound.new;
+        secondary->parent = self;
+        secondary->worker = worker;
+    }
     dispatch_async(worker,^{
         self->decoder = [[Recognizer alloc] initWithLanguage:language output:^(BOOL final,NSUInteger lang,NSString *text) {
             dispatch_async(dispatch_get_main_queue(),^{ post(final ? Final : Partial,lang,text); });
         }];
+        if (dual && self->decoder) {
+            self->secondary->decoder = [[Recognizer alloc] initWithLanguage:language sharing:self->decoder
+                output:^(BOOL final,NSUInteger lang,NSString *text) {
+                    dispatch_async(dispatch_get_main_queue(),^{ post(final ? Final : Partial,1000+lang,text); });
+                }];
+        }
         dispatch_async(dispatch_get_main_queue(),^{
             if (!self->running) return;
-            if (!self->decoder) { [self end:@"Couldn’t load the language pack. Choose the language again to retry the download."]; return; }
+            if (!self->decoder || (dual && !self->secondary->decoder)) { [self end:@"Couldn’t load the language pack. Choose the language again to retry the download."]; return; }
             if (useMicrophone()) {
                 [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
                     dispatch_async(dispatch_get_main_queue(), ^{
                         if (!self->running) return;
-                        if (granted) [self startMicrophone];
+                        if (granted) [(self->secondary ?: self) startMicrophone];
                         else [self end:@"Allow Glance under Privacy & Security → Microphone to dictate."];
                     });
                 }];
@@ -180,9 +199,7 @@ static void receive(Ring *r, const AudioBufferList *list) {
     });
 }
 
-- (void)end:(NSString *)error {
-    if (!running) return;
-    running = NO;
+- (void)disconnect {
     if (mic) {
         [mic.inputNode removeTapOnBus:0];
         [mic stop];
@@ -195,10 +212,22 @@ static void receive(Ring *r, const AudioBufferList *list) {
     if (wake) dispatch_source_cancel(wake);
     if (aggregate) AudioHardwareDestroyAggregateDevice(aggregate);
     if (tap) AudioHardwareDestroyProcessTap(tap);
+}
+
+- (void)finishChannel {
+    [self drain];
+    [decoder finish];
+    decoder = nil;
+}
+
+- (void)end:(NSString *)error {
+    if (!running) return;
+    running = NO;
+    [secondary disconnect];
+    [self disconnect];
     dispatch_async(worker,^{
-        [self drain];
-        [self->decoder finish];
-        self->decoder = nil;
+        [self->secondary finishChannel];
+        [self finishChannel];
         dispatch_async(dispatch_get_main_queue(),^{
             if (active == self) active = nil;
             post(error ? Failed : Stopped,0,error);

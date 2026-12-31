@@ -42,6 +42,7 @@ static NSTimer *expiry, *copyFeedback;
 static BOOL recallDown;
 static NSURLSessionDataTask *pendingCleanup;
 BOOL recallAvailable(void) { return recallKey != NULL; }
+bool gc_dual_input(void) { return bothInputs(); }
 bool gc_rolling(void) { return [NSUserDefaults.standardUserDefaults boolForKey:@"RollingHistory"]; }
 
 #define BYTES(x) const uint8_t *x, size_t x##Len
@@ -51,7 +52,7 @@ static NSString *string(const uint8_t *b, size_t n) {
 
 void post(Action action, uint64_t arg, NSString *text) {
     NSCAssert(NSThread.isMainThread, @"Main thread required");
-    if (action == Partial && [events.lastObject.firstObject unsignedLongLongValue] == Partial)
+    if (action == Partial && [events.lastObject[1] unsignedLongLongValue] == arg && [events.lastObject.firstObject unsignedLongLongValue] == Partial)
         [events removeLastObject];
     [events addObject:@[@(action),@(arg),text ?: @""]];
     if (events.count == 1)
@@ -286,7 +287,7 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     liveButton.frame = NSMakeRect(NSWidth(frame)-shoulder-24-64,h+floor((inset-30)/2),66,30);
     copyButton.frame = NSMakeRect(NSMaxX(liveButton.frame)-94,NSMinY(liveButton.frame),94,30);
     if (!copyFeedback) copyButton.title = [NSString stringWithFormat:@"Copy %lus",(unsigned long)recallSeconds()];
-    surface.mode = reading ? @"Paused" : starting ? @"Glance" : !live ? @"Preview" : useMicrophone() ? @"Microphone" : @"System";
+    surface.mode = reading ? @"Paused" : starting ? @"Glance" : !live ? @"Preview" : inputName();
     LanguageChoice *choice = LanguageChoice.current;
     NSString *from = [choice.source isEqual:@"auto"] ? (rtl ? @"HE" : @"EN") : speechBase(choice.source).uppercaseString;
     NSString *to = [choice.target componentsSeparatedByString:@"-"].firstObject.uppercaseString;
@@ -548,8 +549,8 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
         if (changed) {
             item.button.image = [NSImage imageWithSystemSymbolName:recording ? @"waveform.circle.fill" : @"captions.bubble" accessibilityDescription:@"Glance"];
             item.button.contentTintColor = recording ? NSColor.systemIndigoColor : nil;
-            item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? (useMicrophone() ? @"Glance · Microphone" : @"Glance · Listening to system audio") : @"Glance · Live captions";
-            if (preparing || recording) render(preparing ? @"Starting…" : (useMicrophone() ? @"Listening to microphone…" : @"Listening to system audio…"), @"",NO,layout,showTranslation);
+            item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? ([@"Glance · " stringByAppendingString:inputName()]) : @"Glance · Live captions";
+            if (preparing || recording) render(preparing ? @"Starting…" : ([@"Listening to " stringByAppendingString:inputName()]), @"",NO,layout,showTranslation);
             if (recording) {
                 if (RegisterEventHotKey(kVK_ANSI_V,optionKey|shiftKey,(EventHotKeyID){'Glnc',3},
                                         GetApplicationEventTarget(),0,&recallKey) != noErr) recallKey = NULL;
@@ -603,7 +604,7 @@ Event gc_next(void) {
                 }
                 NSString *value = event[2];
                 if (action == Partial || action == Final) value = captionPhrases(value);
-                if (action == Final && [events.firstObject.firstObject unsignedLongLongValue] == Partial)
+                if (action == Final && [event[1] isEqual:events.firstObject[1]] && [events.firstObject.firstObject unsignedLongLongValue] == Partial)
                     action = FinalWithTail;
                 payload = [value dataUsingEncoding:NSUTF8StringEncoding];
                 return (Event){action,[event[1] unsignedLongLongValue]};

@@ -261,7 +261,7 @@ int main() {
         NSCAssert(([localNames(@{@"models":@[@{@"name":@"tiny"},@{@"name":@"remote:cloud"},
             @{@"name":@"alias",@"remote_host":@"elsewhere"}]}) isEqual:@[@"tiny"]]),@"Exclude remote models");
         prepareControls();
-        NSCAssert(controls.sourceMenu.numberOfItems == 2 && controls.engine.numberOfItems == 2,@"Input and recognition choices");
+        NSCAssert(controls.sourceMenu.numberOfItems == 3 && controls.engine.numberOfItems == 3,@"Input and recognition choices");
         NSCAssert(!selectedModel(),@"Raw recall by default");
         [controls populateModels:@[@"tiny"]];
         [controls.models selectItemAtIndex:1];

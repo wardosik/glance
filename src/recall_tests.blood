@@ -34,3 +34,15 @@ test "verbatim never invokes a model and cleanup escapes speech as data" {
     assert json.contains("\\\"hello\\\"")
     assert json.contains("\"keep_alive\":0")
 }
+
+test "simultaneous capture preserves finals and keeps playback out of dictation" {
+    let s = Session { translate: false }
+    let _ = feed(mut s, "I can", 1000, false, 100)
+    let _ = feed(mut s, "Other speaker", 0, true, 200)
+    assert dictation(s, 250, 30000) == "I can"
+    let _ = feed(mut s, "I can do it.", 1000, true, 300)
+    let _ = feed(mut s, "Thanks.", 0, true, 400)
+    assert dictation(s, 500, 30000) == "I can do it."
+    assert recent(s, 500, 30000) == "Other speaker I can do it. Thanks."
+    assert dictation(s, 31000, 30000) == ""
+}

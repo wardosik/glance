@@ -1,4 +1,6 @@
 #import "Glance.h"
+#import <IOKit/ps/IOPowerSources.h>
+#import <IOKit/ps/IOPSKeys.h>
 #import "Languages.h"
 #import "CaptionWords.h"
 #import "Phrases.h"
@@ -86,30 +88,42 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     tinyasr_session *stream;
     TinylidModel *identifier;
     NSUInteger source, quiet;
-    BOOL automatic, lowCPU;
+    BOOL automatic;
+    Recognizer *modelOwner;
     double committedThrough;
     NSMutableData *pending;
     void (^emit)(BOOL, NSUInteger, NSString *);
 }
 
 - (instancetype)initWithLanguage:(NSUInteger)language output:(void (^)(BOOL, NSUInteger, NSString *))output {
+    return [self initWithLanguage:language sharing:nil output:output];
+}
+
+- (instancetype)initWithLanguage:(NSUInteger)language sharing:(Recognizer *)owner
+                         output:(void (^)(BOOL, NSUInteger, NSString *))output {
     self = [super init];
     if (!self) return nil;
     emit = [output copy];
     char error[512] = {};
     NSString *vadPath = detector(@"silero_vad.onnx");
     if (!vadPath) return nil;
-    lowCPU = ![NSUserDefaults.standardUserDefaults boolForKey:@"FastDrafts"];
+    modelOwner = owner;
+    NSInteger mode = [NSUserDefaults.standardUserDefaults integerForKey:@"DecoderMode"];
+    CFTypeRef info = IOPSCopyPowerSourcesInfo();
+    BOOL battery = info && CFEqual(IOPSGetProvidingPowerSourceType(info),CFSTR(kIOPSBatteryPowerValue));
+    if (info) CFRelease(info);
+    BOOL conserve = mode == 2 || (mode == 0 && (battery || NSProcessInfo.processInfo.lowPowerModeEnabled));
     automatic = language == 2;
     if (language >= speechCodes().count) return nil;
     for (int i=0; i<(automatic ? 2 : 1); i++) {
+        if (owner) { models[i] = owner->models[i]; continue; }
         NSString *pack = speechPack(speechCodes()[automatic ? i : language]);
         if (!verifyPack(pack)) return nil;
         NSString *path = [packFolder(pack) stringByAppendingPathComponent:@"speech.tzf"];
         models[i] = tinyasr_load_file(path.fileSystemRepresentation,
                                       vadPath.fileSystemRepresentation,error,sizeof(error));
         if (!models[i]) return nil;
-        tinyasr_set_threads(models[i], lowCPU ? 1 : 3);
+        tinyasr_set_threads(models[i], conserve ? 1 : 3);
     }
     if (language == 2) {
         NSString *path = detector(@"tinylid.bin");
@@ -127,7 +141,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     char error[512] = {};
     source = lang;
     committedThrough = 0; // TinyASR timestamps restart with each new stream.
-    stream = tinyasr_session_new(models[automatic ? lang : 0], speechCodes()[lang].UTF8String, NULL,4,lowCPU,error,sizeof(error));
+    stream = tinyasr_session_new(models[automatic ? lang : 0], speechCodes()[lang].UTF8String, NULL,4,0,error,sizeof(error));
     return stream != NULL;
 }
 
@@ -189,7 +203,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
 }
 - (void)dealloc {
     if (stream) tinyasr_session_free(stream);
-    for (int i=0; i<2; i++) if (models[i]) tinyasr_free(models[i]);
+    if (!modelOwner) for (int i=0; i<2; i++) if (models[i]) tinyasr_free(models[i]);
     if (identifier) tinylid_free(identifier);
 }
 @end

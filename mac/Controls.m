@@ -224,8 +224,8 @@ static NSPopover *popover;
     [self.view addSubview:_translate];
     [self text:@"Audio input" frame:NSMakeRect(16,292,128,18) size:13 color:0xe1e2e9];
     _sourceMenu = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,287,194,28)];
-    [_sourceMenu addItemsWithTitles:@[@"System audio", @"Microphone"]];
-    [_sourceMenu selectItemAtIndex:useMicrophone()];
+    [_sourceMenu addItemsWithTitles:@[@"System audio", @"Microphone", @"System + microphone"]];
+    [_sourceMenu selectItemAtIndex:bothInputs() ? 2 : useMicrophone()];
     _sourceMenu.font = [NSFont systemFontOfSize:12];
     [_sourceMenu setAccessibilityLabel:@"Audio input"];
     _sourceMenu.target = self;
@@ -233,11 +233,11 @@ static NSPopover *popover;
     [self.view addSubview:_sourceMenu];
     [self text:@"Recognition" frame:NSMakeRect(16,253,128,18) size:13 color:0xe1e2e9];
     _engine = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,248,194,28)];
-    [_engine addItemsWithTitles:@[@"TinyASR · Eco", @"TinyASR · Fast drafts"]];
+    [_engine addItemsWithTitles:@[@"Adaptive · Full quality", @"Fast · Full quality", @"Battery · Full quality"]];
     _engine.font = [NSFont systemFontOfSize:12];
-    [_engine selectItemAtIndex:[NSUserDefaults.standardUserDefaults boolForKey:@"FastDrafts"]];
+    [_engine selectItemAtIndex:[NSUserDefaults.standardUserDefaults integerForKey:@"DecoderMode"]];
     [_engine setAccessibilityLabel:@"Recognition mode"];
-    _engine.toolTip = @"Eco uses one thread and refreshes drafts less often. Both modes use the same speech pack.";
+    _engine.toolTip = @"Same full decoder in every mode. Adaptive uses one thread on battery and three on AC. Restart captions after changing power source.";
     _engine.target = self;
     _engine.action = @selector(changeEngine:);
     [self.view addSubview:_engine];
@@ -308,17 +308,17 @@ static NSPopover *popover;
     [NSUserDefaults.standardUserDefaults setBool:_rolling.state == NSControlStateValueOn forKey:@"RollingHistory"];
 }
 - (void)changeInput:(NSPopUpButton *)sender {
-    [NSUserDefaults.standardUserDefaults setBool:sender.indexOfSelectedItem == 1 forKey:@"Microphone"];
-    _idleNote = useMicrophone() ? @"Microphone · On device" : @"System audio · On device";
+    [NSUserDefaults.standardUserDefaults setInteger:sender.indexOfSelectedItem forKey:@"Microphone"];
+    _idleNote = [inputName() stringByAppendingString:@" · On device"];
     [self refreshDownload];
 }
 - (void)changeEngine:(NSPopUpButton *)sender {
-    [NSUserDefaults.standardUserDefaults setBool:sender.indexOfSelectedItem == 1 forKey:@"FastDrafts"];
+    [NSUserDefaults.standardUserDefaults setInteger:sender.indexOfSelectedItem forKey:@"DecoderMode"];
 }
 - (void)fillMenu:(NSPopUpButton *)menu codes:(NSArray *)codes {
     [menu removeAllItems];
     BOOL spoken = menu == _languages;
-    NSArray *quick = spoken ? @[@"auto",@"en",@"es",@"he"] : @[@"en",@"es",@"he"];
+    NSArray *quick = spoken ? @[@"en",@"zh-Hans",@"hi",@"es",@"ar",@"fr",@"auto"] : @[@"en",@"zh",@"hi",@"es",@"ar",@"fr"];
     NSMutableArray *rest = codes.mutableCopy;
     [rest removeObjectsInArray:quick];
     for (NSArray *section in @[quick,rest]) {
@@ -493,8 +493,8 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
     controls.start.enabled = !finishing;
     controls.start.needsDisplay = YES;
     controls.note.stringValue = finishing ? @"Finishing…" : starting ? @"Starting…" : live ?
-        (useMicrophone() ? @"Listening to microphone" : @"Listening to system audio") :
-        (useMicrophone() ? @"Microphone · On device" : @"System audio · On device");
+        ([@"Live · " stringByAppendingString:inputName()]) :
+        ([inputName() stringByAppendingString:@" · On device"]);
     controls.note.textColor = rgb(live ? 0xafa7ff : 0xadadba);
     controls.history.shortcut = live && !hasHistoryKey ? @"" : @"⌥⌘B";
     controls.history.enabled = (review & CanPause) != 0;
