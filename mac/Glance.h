@@ -69,12 +69,13 @@ static inline NSUInteger recallSeconds(void) {
 }
 bool gc_rolling(void);
 BOOL recallAvailable(void);
-NSArray *localNames(NSDictionary *json);
-void listModels(void (^done)(NSArray *));
-NSURLSessionDataTask *cleanSpeech(NSData *data, void (^done)(NSString *));
+BOOL modelInstalled(void);
+NSString *checkedCleanup(NSString *original,NSString *candidate);
+void showAdvanced(void);
+void showPreferencesPopover(void);
+NSProgress *cleanSpeech(NSData *data, void (^done)(NSString *));
 NSString *selectedModel(void);
 void showWorkspace(void);
-void markChapter(void);
 NSString *historyNotice(void);
 void prepareControls(void);
 void confirmCopy(void);
@@ -85,6 +86,9 @@ BOOL captionsEnabled(void);
 void refreshDashboard(void);
 void toggleDashboard(void);
 void recallFromMenu(void);
+void openInsertSettings(void);
+BOOL controlsVisible(void);
+void dismissControls(void);
 void toggleCaptions(void);
 void enablePlacementCaptions(void);
 void syncCaptions(void);

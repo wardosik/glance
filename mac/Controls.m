@@ -1,4 +1,5 @@
 #import "Glance.h"
+#import <ApplicationServices/ApplicationServices.h>
 #import "History.h"
 #import "Languages.h"
 #import <QuartzCore/QuartzCore.h>
@@ -171,7 +172,6 @@ static NSPopover *popover;
 @property NSTimer *liveProgress;
 @property BOOL recording;
 @property NSNumber *pendingInput, *proposedInput;
-@property NSButton *dictionary;
 @property NSPopUpButton *duration, *models;
 @property NSPopUpButton *rolling;
 @property MenuAction *recallLabel;
@@ -233,8 +233,8 @@ static NSPopover *popover;
     dashboard.toolTip = @"Show or hide notch controls";
     [dashboard setAccessibilityLabel:dashboard.toolTip];
     _settings = [self button:@"" symbol:@"slider.horizontal.3" frame:NSMakeRect(242,640,32,32) action:Quit];
-    _settings.action = @selector(changeSize:);
-    [_settings setAccessibilityLabel:@"Show or hide settings"];
+    _settings.action = @selector(openHistory:);
+    [_settings setAccessibilityLabel:@"Settings and timeline"];
     _start = [self button:@"Start listening" symbol:@"waveform" frame:NSMakeRect(18,543,318,39) action:Toggle];
     _captionToggle = [self button:@"Add live captions" symbol:@"captions.bubble" frame:NSMakeRect(12,506,192,32) action:Preview];
     _captionToggle.action = @selector(toggleWindow:);
@@ -301,19 +301,19 @@ static NSPopover *popover;
     _opacityText.alignment = NSTextAlignmentRight;
     [self text:@"Recognition" frame:NSMakeRect(16,253,128,18) size:13 color:0xe1e2e9];
     _engine = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,248,194,28)];
-    [_engine addItemsWithTitles:@[@"Adaptive · Full quality", @"Fast · Full quality", @"Battery · Full quality"]];
+    [_engine addItemsWithTitles:@[@"Efficient · Full quality", @"Fast · Full quality"]];
     _engine.font = [NSFont systemFontOfSize:12];
-    [_engine selectItemAtIndex:[NSUserDefaults.standardUserDefaults integerForKey:@"DecoderMode"]];
+    [_engine selectItemAtIndex:[NSUserDefaults.standardUserDefaults integerForKey:@"DecoderMode"]==1 ? 1 : 0];
     [_engine setAccessibilityLabel:@"Recognition mode"];
-    _engine.toolTip = @"Same full decoder in every mode. Adaptive uses one thread for a single input or battery power and three for both inputs on AC. Restart listening after changing power source.";
+    _engine.toolTip = @"Same full decoder in every mode. Efficient uses one decoder thread. Fast uses three unless Low Power Mode is on.";
     _engine.target = self;
     _engine.action = @selector(changeEngine:);
     [self.view addSubview:_engine];
     [self text:@"Cleanup model" frame:NSMakeRect(16,215,128,18) size:13 color:0xe1e2e9];
     _models = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,210,194,28)];
     _models.font = [NSFont systemFontOfSize:12];
-    [_models setAccessibilityLabel:@"Optional Ollama cleanup model"];
-    _models.toolTip = @"Verbatim and Light run without Ollama. A selected model receives text on insertion or an explicit Workspace question.";
+    [_models setAccessibilityLabel:@"Format inserted text"];
+    _models.toolTip = @"Applies only to Insert last. Your original transcript stays intact.";
     _models.target = self;
     _models.action = @selector(changeModel:);
     [self.view addSubview:_models];
@@ -336,7 +336,7 @@ static NSPopover *popover;
     [self.view addSubview:_duration];
     [self text:@"History" frame:NSMakeRect(16,143,118,18) size:13 color:0xe1e2e9];
     _rolling = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,137,194,28)];
-    [_rolling addItemsWithTitles:@[@"Session · In memory", @"Rolling · Clear on stop", @"Encrypted · 24 hours"]];
+    [_rolling addItemsWithTitles:@[@"Session · In memory", @"Rolling · Clear on stop", @"Until deleted · Encrypted"]];
     _rolling.font = [NSFont systemFontOfSize:12];
     [_rolling setAccessibilityLabel:@"History retention"];
     _rolling.target = self;
@@ -344,8 +344,6 @@ static NSPopover *popover;
     [_rolling selectItemAtIndex:historyMode()];
     _rolling.toolTip = historyNotice();
     [self.view addSubview:_rolling];
-    _dictionary = [self button:@"Dictionary" symbol:@"text.book.closed" frame:NSMakeRect(16,97,139,34) action:Quit];
-    _dictionary.action = @selector(openDictionary:);
     _previous = [self button:@"Back" symbol:@"chevron.left" frame:NSMakeRect(16,96,83,35) action:PreviousCaption];
     _previous.toolTip = @"Previous phrase";
     [_previous setAccessibilityLabel:_previous.toolTip];
@@ -357,10 +355,6 @@ static NSPopover *popover;
     _summary = [self text:@"" frame:NSMakeRect(16,51,315,17) size:11 color:0xadadba];
     _clipButton = [self button:@"Copy all" symbol:@"doc.on.doc" frame:NSMakeRect(10,12,94,30) action:CopyText];
     _save = [self button:@"Save TXT…" symbol:@"square.and.arrow.down" frame:NSMakeRect(113,12,122,30) action:SaveText];
-    MenuAction *workspaceButton = [self button:@"Open workspace" symbol:@"rectangle.split.2x1" frame:NSMakeRect(16,0,177,34) action:Quit];
-    workspaceButton.action = @selector(openHistory:);
-    workspaceButton.identifier=@"workspace";
-    workspaceButton.toolTip = @"Open workspace and search conversations";
     _clear = [self button:@"Clear" symbol:@"trash" frame:NSMakeRect(252,12,92,30) action:Clear];
     NSMutableArray *frames = NSMutableArray.array;
     for (NSView *v in self.view.subviews) [frames addObject:[NSValue valueWithRect:v.frame]];
@@ -368,21 +362,22 @@ static NSPopover *popover;
 }
 - (void)changeSize:(id)sender {
     _compact = !_compact;
-    _settings.symbol = _compact ? @"slider.horizontal.3" : @"chevron.up";
-    _settings.toolTip = _compact ? @"Show settings" : @"Hide settings";
+    _settings.symbol = _compact ? @"slider.horizontal.3" : @"arrow.backward";
+    _settings.toolTip = _compact ? @"Settings and timeline" : @"Return to timeline";
+    [_settings setAccessibilityLabel:_settings.toolTip];
     _settings.needsDisplay = YES;
-    NSSize size = NSMakeSize(354,_compact ? 426 : 728);
+    NSSize size = NSMakeSize(354,_compact ? 386 : 692);
     self.view.frame = NSMakeRect(0,0,size.width,size.height);
     [self.view.subviews enumerateObjectsUsingBlock:^(NSView *v,NSUInteger i,BOOL *stop) {
         NSRect frame = [self.expandedFrames[i] rectValue];
         CGFloat y = NSMinY(frame);
         v.hidden = self.compact && y>79 && y<=414;
-        if (y>=414) frame.origin.y += self.compact ? -266 : 36;
-        else if (y>79) frame.origin.y += 36;
+        if (y>=414) frame.origin.y += self.compact ? -306 : 0;
+
         if ([v.identifier isEqual:@"workspace"]) frame.origin.y=87;
         if (self.compact && (v==self.duration || v==self.shortcutButton || v==self.recallLabel)) {
             v.hidden=NO;
-            frame.origin.y=y-40;
+            frame.origin.y=y-80;
         }
         v.frame = frame;
     }];
@@ -392,14 +387,11 @@ static NSPopover *popover;
 - (void)reviewLayout {
     BOOL reviewing = _history.active;
     _previous.hidden = _next.hidden = !reviewing || _compact;
-    _dictionary.hidden = NO;
-    _dictionary.frame = NSMakeRect(196,87,140,34);
     _history.hidden = _compact || !_history.enabled;
-    _history.frame = reviewing ? NSMakeRect(104,132,146,35) : NSMakeRect(16,132,322,35);
+    _history.frame = reviewing ? NSMakeRect(104,96,146,35) : NSMakeRect(16,96,322,35);
     _history.shortcut = @"";
 }
 - (void)adjustOpacity:(NSSlider *)slider { setCaptionOpacity(slider.doubleValue/100.); }
-- (void)openDictionary:(id)sender { [popover performClose:nil]; showDictionary(); }
 - (void)openDashboard:(id)sender {
     [popover performClose:nil];
     toggleDashboard();
@@ -407,11 +399,11 @@ static NSPopover *popover;
 - (void)toggleWindow:(id)sender { toggleCaptions(); }
 - (void)openHistory:(id)sender {
     [popover performClose:nil];
+    if (!_compact) [self changeSize:nil];
     showWorkspace();
 }
 - (void)insertRecent:(id)sender {
-    if (!_recording) return;
-    [popover performClose:nil];
+    if (!_recording) { dismissControls(); openInsertSettings(); return; }
     recallFromMenu();
 }
 - (void)stopRecordingShortcut {
@@ -445,52 +437,33 @@ static NSPopover *popover;
     [_models addItemWithTitle:@"Light · No model"];
     _models.lastItem.tag = 2;
     _models.lastItem.toolTip = @"Tidy punctuation and spacing, plus basic English capitalization and contractions. No model required.";
-    for (NSString *name in names) {
-        [_models addItemWithTitle:name];
-        _models.lastItem.representedObject = name;
-    }
-    [_models.menu addItem:NSMenuItem.separatorItem];
-    [_models addItemWithTitle:@"Get Qwen 0.5B · 398 MB…"];
-    _models.lastItem.tag = 3;
-    [_models addItemWithTitle:@"Find Ollama models…"];
-    _models.lastItem.tag = 1;
-    [_models selectItemAtIndex:[NSUserDefaults.standardUserDefaults boolForKey:@"LightCleanup"] ? 1 : 0];
+    BOOL installed=modelInstalled();
+    [_models addItemWithTitle:installed ? @"Qwen 0.5B · Local" : @"Download Qwen · 429 MB…"];
+    _models.lastItem.tag=installed ? 4 : 3;
+    if (installed) _models.lastItem.representedObject=@"Qwen 0.5B";
+    [_models selectItemAtIndex:installed && [NSUserDefaults.standardUserDefaults boolForKey:@"LocalQwen"] ? 2 :
+        [NSUserDefaults.standardUserDefaults boolForKey:@"LightCleanup"] ? 1 : 0];
     [self syncModels];
 }
 - (void)changeModel:(NSPopUpButton *)sender {
     NSInteger tag=sender.selectedItem.tag;
-    if (tag!=1 && tag!=3) {
+    if (tag!=3) {
         [_models selectItemAtIndex:sender.indexOfSelectedItem];
         [NSUserDefaults.standardUserDefaults setBool:tag==2 forKey:@"LightCleanup"];
+        [NSUserDefaults.standardUserDefaults setBool:tag==4 forKey:@"LocalQwen"];
         [self syncModels];
         return;
     }
-    [self populateModels:@[]];
+    [_models selectItemAtIndex:2];
+    _models.lastItem.title=@"Downloading Qwen…";
     _models.enabled=NO;
-    [_models itemAtIndex:0].title=tag==3 ? @"Getting Qwen…" : @"Checking Ollama…";
-    [_models selectItemAtIndex:0];
     [self syncModels];
-    if (tag==3) {
-        noteActivity(@"Requested Qwen 0.5B download via Ollama");
-        installSmallModel(^(NSString *error){
-            self.models.enabled=YES;
-            [self populateModels:error ? @[] : @[@"qwen2.5:0.5b"]];
-            if (error) {
-                NSAlert *a=NSAlert.new; a.messageText=@"Couldn’t get Qwen"; a.informativeText=error;
-                [a runModal]; return;
-            }
-            [self.models selectItemAtIndex:2];
-            [self changeModel:self.models];
-        });
-        return;
-    }
-    noteActivity(@"Queried local Ollama for installed models");
-    listModels(^(NSArray *names) {
+    installSmallModel(^(NSString *error){
         self.models.enabled=YES;
-        [self populateModels:names];
-        if (!names.count) [self.models itemAtIndex:0].title=names ? @"No models · Verbatim" : @"Offline · Verbatim";
-        [self syncModels];
-        if (names.count && sender.window.visible) [sender performClick:nil];
+        if (!error) [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"LocalQwen"];
+        [self populateModels:@[]];
+        if (error) { NSAlert *a=NSAlert.new; a.messageText=error; [a runModal]; }
+        else noteActivity(@"Qwen ready on this Mac");
     });
 }
 - (void)changeRecall:(id)sender {
@@ -500,7 +473,7 @@ static NSPopover *popover;
     if (sender == _rolling && _rolling.indexOfSelectedItem == 2 && historyMode()!=2) {
         NSAlert *a = NSAlert.new;
         a.messageText = @"Save encrypted transcripts on this Mac?";
-        a.informativeText = @"Future final text and input labels will be encrypted with a Keychain key. Timestamps remain visible on disk. History expires after 24 hours while Glance runs or on next launch. No audio files are kept. Changing modes does not erase prior history.";
+        a.informativeText = @"Future final text and input labels will be encrypted with a Keychain key. Timestamps remain visible on disk. Text stays until you delete it. No audio files are kept. Changing modes does not erase prior history.";
         [a addButtonWithTitle:@"Cancel"];
         [a addButtonWithTitle:@"Enable history"];
         if ([a runModal]!=NSAlertSecondButtonReturn) { [_rolling selectItemAtIndex:historyMode()]; return; }
@@ -763,7 +736,23 @@ void prepareControls(void) {
     [controls changeSize:nil];
 }
 
+BOOL controlsVisible(void) { return popover.shown; }
+void dismissControls(void) { popover.animates=NO; [popover performClose:nil]; }
+static void refreshInsert(void) {
+    BOOL allowed=AXIsProcessTrusted();
+    BOOL enable=!allowed && !controls.recording;
+    controls.recallLabel.title=enable ? @"Enable…" : @"Insert last";
+    controls.recallLabel.symbol=enable ? @"lock.open" : @"text.insert";
+    controls.recallLabel.toolTip=allowed ? @"Insert at the cursor. Both uses mic only." : @"Allow Glance in Privacy & Security → Accessibility to insert at the cursor.";
+    if (enable) controls.recallLabel.enabled=YES;
+    controls.recallLabel.needsDisplay=YES;
+}
+void showAdvanced(void) {
+    if (controls.compact) [controls changeSize:nil];
+    showPreferencesPopover();
+}
 void showControls(NSButton *anchor) {
+    refreshInsert();
     popover.animates = NSApp.currentEvent.type == NSEventTypeLeftMouseUp &&
                        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     if (popover.shown) [popover performClose:nil];
@@ -800,7 +789,9 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
     if (!controls.shortcutMonitor) controls.shortcutButton.title=live && !recallAvailable() ? @"Busy · Edit" : recallShortcut();
     controls.rolling.enabled = !live && !starting && !finishing;
     controls.duration.enabled = controls.shortcutButton.enabled = !starting && !finishing;
+    BOOL transition = controls.recording!=live;
     controls.recording = live;
+    if (transition || !live) refreshInsert();
     if (!live || finishing) controls.proposedInput = nil;
     if (controls.proposedInput) [controls showSwitchConfirmation];
     controls.sourceMenu.enabled = !starting && !finishing;

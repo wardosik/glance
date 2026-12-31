@@ -106,14 +106,11 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     if (!self) return nil;
     emit = [output copy];
     char error[512] = {};
-    NSString *vadPath = detector(@"silero_vad.onnx");
+    NSString *vadPath = owner && language!=2 ? @"" : detector(@"silero_vad.onnx");
     if (!vadPath) return nil;
     modelOwner = owner;
     NSInteger mode = [NSUserDefaults.standardUserDefaults integerForKey:@"DecoderMode"];
-    CFTypeRef info = IOPSCopyPowerSourcesInfo();
-    BOOL battery = info && CFEqual(IOPSGetProvidingPowerSourceType(info),CFSTR(kIOPSBatteryPowerValue));
-    if (info) CFRelease(info);
-    BOOL conserve = mode == 2 || (mode == 0 && (!bothInputs() || battery || NSProcessInfo.processInfo.lowPowerModeEnabled));
+    BOOL conserve = mode!=1 || NSProcessInfo.processInfo.lowPowerModeEnabled;
     automatic = language == 2;
     if (language >= speechCodes().count) return nil;
     for (int i=0; i<(automatic ? 2 : 1); i++) {

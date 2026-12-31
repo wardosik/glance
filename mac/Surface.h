@@ -16,7 +16,7 @@ static const CGFloat shoulder = 12;
 // A passive listening indicator. Only explicit controls reveal the dashboard.
 @interface RestingNotch : CaptionSurface
 @property NSRect collapsed;
-@property CGFloat topEdge, availableLeft, widthLimit;
+@property CGFloat topEdge, availableLeft, widthLimit, maximumLeft;
 - (CGFloat)stripWidth;
 - (void)fitLeft:(CGFloat)space right:(CGFloat)right;
 @property BOOL expanded, listening, busy, captions, hasCutout, dual, showingRibbon;

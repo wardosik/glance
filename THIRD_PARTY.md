@@ -8,4 +8,8 @@ The MIT license in this repository covers Glance. Each bundled component keeps i
 - [CTranslate2](https://github.com/OpenNMT/CTranslate2), MIT. Its dependencies include [ruy](https://github.com/google/ruy), cpuinfo, clog, spdlog, fmt, [BS::thread_pool](https://github.com/bshoshany/thread-pool) (Copyright 2021–2026 Barak Shoshany, MIT), JSON for Modern C++ (Copyright 2013–2022 Niels Lohmann, MIT), half and neon_mathfun.
 - [SentencePiece](https://github.com/google/sentencepiece), Apache 2.0, with Abseil, protobuf-lite, Darts and esaxx.
 
-The build downloads unmodified snapshots pinned in scripts/deps.sh and scripts/models.py. Checksums refer to the uncompressed resources. The app downloads additional packs using the pinned revisions in assets/languages.json. The original model weights are not stored in the Git repository.
+- [SpeexDSP 1.2.1](https://www.speex.org/), Xiph.org, BSD license. The app links the echo canceller statically.
+- [llama.cpp b6789](https://github.com/ggml-org/llama.cpp/tree/b6789), MIT. The bundled GlancePolish helper uses its CPU inference library.
+- [Qwen2.5 0.5B Instruct GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF), Apache 2.0. The optional Q4_0 weights download separately.
+
+The build downloads unmodified snapshots pinned in scripts/deps.sh, scripts/local.sh and scripts/models.py. Checksums refer to the uncompressed resources. The app downloads additional packs using the pinned revisions in assets/languages.json. The original model weights are not stored in the Git repository.

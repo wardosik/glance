@@ -32,7 +32,7 @@ test "verbatim never invokes a model and cleanup escapes speech as data" {
     assert cleanup_request("local", "").is_empty()
     let json = cleanup_request("local", "She said \"hello\".")
     assert json.contains("\\\"hello\\\"")
-    assert json.contains("\"keep_alive\":0")
+    assert json.contains("Repeat the transcript")
 }
 
 test "simultaneous capture preserves finals and keeps playback out of dictation" {

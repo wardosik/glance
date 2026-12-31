@@ -7,11 +7,11 @@ Package {
         symbols: ["gc_*"]
         macos: Link {
             c_sources: ["mac/Host.m", "mac/Insertion.m", "mac/History.m", "mac/Workspace.m", "mac/LocalModel.m", "mac/PanelMotion.m", "mac/CaptionStream.m", "mac/CaptionFlow.m", "mac/Phrases.m", "mac/Notch.m", "mac/Surface.m", "mac/Controls.m", "mac/Dictionary.m", "mac/Languages.m", "mac/Speech.m", "mac/Audio.m"]
-            include_dirs: ["mac", ".deps/tinyasr/include"]
+            include_dirs: ["mac", ".deps/tinyasr/include", ".deps/speexdsp-1.2.1/include"]
             lib_dirs: ["build", ".deps/tinyasr/target/release"]
-            c_flags: ["-fobjc-arc"]
+            c_flags: ["-fobjc-arc", "-O2"]
             frameworks: ["IOKit", "ApplicationServices", "AppKit", "Foundation", "AVFoundation", "CoreAudio", "AudioToolbox", "Carbon", "Accelerate", "QuartzCore", "Security"]
-            libs: ["tinyasr", "glancemt", "c++", "sqlite3", "z"]
+            libs: ["tinyasr", "glancemt", "speexdsp", "c++", "sqlite3", "z"]
         }
     }
 }

@@ -1,5 +1,18 @@
 # Glance workspace measurements
 
+## Dual-input replay in 0.12.0
+
+On an M4 Pro, three runs per build used the same two English files, paced in real time with translation off. Order was old, new, new, old, old, new. The table shows medians from the smoke executable. All six results matched the same transcript fixture byte for byte.
+
+| Build | CPU time (user + system) | Elapsed | First draft | Peak physical footprint | Peak feed overrun |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0.11.0 · 3 threads | 4.62 s | 10.03 s | 511 ms | 154.1 MiB | 90 ms |
+| 0.12.0 · Efficient, 1 thread | 2.72 s | 10.11 s | 509 ms | 146.9 MiB | 131 ms |
+
+Efficient saved 41% CPU time on this short replay. Peak feed overrun grew by about 41 ms. Fast retains the three-thread option. These measurements exclude the live device taps, echo filter, UI, history writes, translation and optional Qwen. They do not measure system energy use or predict the footprint of a long recording.
+
+A separate 160,000-frame synthetic test at 16 kHz with 30 ms of echo delay measured 33 dB attenuation and 0.990 independent signal energy ratio. Real acoustic performance depends on device latency and the room.
+
 ## Regression checks in 0.11.0
 
 A single run per prerecorded English case on the M4 Pro with 20 ms pacing and no translation. First draft starts at playback after loading the model. Peak physical memory comes from the process footprint in `/usr/bin/time -l`. These numbers exclude live input devices, voice processing, desktop rendering and optional Ollama.

@@ -15,7 +15,7 @@ all: $(APP)/Contents/_CodeSignature/CodeResources
 build/libglancemt.a: .deps/ready scripts/archive.sh mac/Translate.cc
 	bash scripts/archive.sh
 
-$(BIN): build/libglancemt.a package.blood $(wildcard src/*.blood mac/*.h mac/*.m)
+$(BIN): build/libspeexdsp.a build/libglancemt.a package.blood $(wildcard src/*.blood mac/*.h mac/*.m)
 	@mkdir -p $(@D)
 	blood build --release -o $@
 	strip -x $@
@@ -35,11 +35,11 @@ $(APP)/Contents/_CodeSignature/CodeResources: $(BIN) mac/Info.plist build/Glance
 	codesign --force --sign - --timestamp=none $(APP)
 	codesign --verify --deep --strict $(APP)
 
-check: build/libglancemt.a
+check: build/libspeexdsp.a build/libglancemt.a
 	blood check
 	blood lint
 	plutil -lint mac/Info.plist
-	clang -Wall -Werror -fobjc-arc -I.deps/tinyasr/include -fsyntax-only mac/*.m
+	clang -Wall -Werror -fobjc-arc -I.deps/tinyasr/include -I.deps/speexdsp-1.2.1/include -fsyntax-only mac/*.m
 
 test: check all
 	blood test
@@ -77,7 +77,31 @@ test-insert:
 
 # Opt-in only. Opens the default mic and the system process tap briefly.
 .PHONY: test-voice
-test-voice:
+test-voice: build/libspeexdsp.a
 	mkdir -p build
-	clang -Wall -Werror -fobjc-arc -Imac tests/voice.m -framework AVFoundation -framework AVFAudio -framework CoreAudio -framework AppKit -o build/voice-test
+	clang -Wall -Werror -fobjc-arc -Imac -I.deps/speexdsp-1.2.1/include tests/voice.m build/libspeexdsp.a -framework AVFoundation -framework AVFAudio -framework CoreAudio -framework AppKit -o build/voice-test
 	build/voice-test $(VOICE_ARGS)
+
+build/libspeexdsp.a: scripts/local.sh
+	bash scripts/local.sh echo
+build/liblocal.a: scripts/local.sh
+	bash scripts/local.sh model
+POLISH := $(APP)/Contents/Helpers/GlancePolish
+$(POLISH): mac/Polish.cc build/liblocal.a
+	mkdir -p $(@D)
+	clang++ -std=c++17 -O3 -I.deps/llama.cpp-b6789/include -I.deps/llama.cpp-b6789/ggml/include $< build/liblocal.a -framework Accelerate -framework Foundation -o $@
+	strip -x $@
+	codesign --force --sign - --timestamp=none $@
+$(APP)/Contents/_CodeSignature/CodeResources: $(POLISH)
+
+.PHONY: test-echo
+test-echo: build/libspeexdsp.a
+	clang -O2 -Wall -Werror -fobjc-arc -Imac -I.deps/speexdsp-1.2.1/include tests/echo.m build/libspeexdsp.a -framework AppKit -o build/echo-test
+	build/echo-test
+
+.PHONY: test-model
+test-model: $(POLISH)
+	mkdir -p build/model.app/Contents/Helpers build/model.app/Contents/MacOS
+	cp $(POLISH) build/model.app/Contents/Helpers/
+	clang -Wall -Werror -O2 -fobjc-arc -Imac tests/model.m -framework AppKit -o build/model.app/Contents/MacOS/model
+	build/model.app/Contents/MacOS/model

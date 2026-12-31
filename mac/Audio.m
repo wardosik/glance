@@ -1,5 +1,6 @@
 #import "Glance.h"
 #import "History.h"
+#import "Echo.h"
 #import <CoreAudio/CoreAudio.h>
 #import <CoreAudio/AudioHardware.h>
 #import <CoreAudio/CATapDescription.h>
@@ -11,6 +12,8 @@
 enum { Capacity = 131072, Chunk = 4096 };
 typedef struct {
     _Atomic uint64_t write, read, dropped;
+    _Atomic int64_t epoch;
+    double rate;
     unsigned wakeFrames;
     float samples[Capacity];
 } Ring;
@@ -27,15 +30,17 @@ typedef struct {
     AVAudioPCMBuffer *input, *output;
     BOOL running, connecting, started;
     uint64_t lastSignal;
+    int64_t fed;
     SpeechTurn turn;
     Sound *secondary;
+    Echo *echo;
     __weak Sound *parent;
 }
 @end
 
 static Sound *active;
 
-static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t signal) {
+static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t signal, uint64_t hostTime) {
     if (!list || list->mNumberBuffers == 0) return;
     AudioBuffer b = list->mBuffers[0];
     if (!b.mData || b.mNumberChannels != 1) return;
@@ -45,12 +50,17 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
         atomic_fetch_add(&r->dropped,n);
         return;
     }
+    // Periodically refresh the input clock origins. Distinct devices may drift.
+    if (hostTime && (start%32768<n || !atomic_load(&r->epoch))) {
+        double time=[AVAudioTime secondsForHostTime:hostTime];
+        atomic_store(&r->epoch,llround((time-start/r->rate)*16000));
+    }
     unsigned pos = start % Capacity;
     unsigned first = MIN(n,Capacity-pos);
     memcpy(r->samples+pos,b.mData,first*sizeof(float));
     if (n>first) memcpy(r->samples,(float *)b.mData+first,(n-first)*sizeof(float));
     atomic_store(&r->write,start+n);
-    // Coalesce small device callbacks into at most 10 ms of input.
+    // Coalesce small device callbacks into at most 25 ms of input.
     // Even the last short buffer is drained when capture stops.
     if (start+n-atomic_load(&r->read) >= r->wakeFrames) dispatch_source_merge_data(signal,1);
 }
@@ -87,7 +97,21 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
                     lastSignal = gc_now();
                     observeTurn(&turn,pcm,output.frameLength,lastSignal);
                 }
-                [decoder feed:pcm count:output.frameLength];
+                if (secondary && secondary->echo) referenceAudio(secondary->echo,pcm,output.frameLength);
+                if (echo) {
+                    Sound *system=parent;
+                    int64_t ref=system ? atomic_load(&system->ring.epoch) : 0;
+                    int64_t near=atomic_load(&ring.epoch);
+                    // Allow 10 ms of reference lookahead for callback skew.
+                    int64_t expected=fed-echo->used+near-ref+160;
+                    if (ref && near && (!echo->aligned || llabs(expected-echo->cursor)>80)) {
+                        echo->aligned=YES;
+                        echo->cursor=expected;
+                    }
+                    reduceEcho(echo,pcm,output.frameLength,decoder);
+                    fed+=output.frameLength;
+                }
+                else [decoder feed:pcm count:output.frameLength];
             }
         }
     }
@@ -113,7 +137,8 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
 
 - (BOOL)setupBuffers:(double)rate {
     if (rate <= 0) return NO;
-    ring.wakeFrames = MIN(Chunk,MAX(1,rate/100));
+    ring.rate=rate;
+    ring.wakeFrames = MIN(Chunk,MAX(1,rate/40));
     AVAudioFormat *native = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channels:1];
     AVAudioFormat *speech = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:16000 channels:1];
     input = [[AVAudioPCMBuffer alloc] initWithPCMFormat:native frameCapacity:Chunk];
@@ -142,7 +167,7 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
     dispatch_source_t signal = wake;
     result = AudioDeviceCreateIOProcIDWithBlock(&proc,aggregate,NULL,
         ^(const AudioTimeStamp *now,const AudioBufferList *in,const AudioTimeStamp *start,AudioBufferList *out,const AudioTimeStamp *end){
-            receive(r,in,signal);
+            receive(r,in,signal,start && (start->mFlags & kAudioTimeStampHostTimeValid) ? start->mHostTime : 0);
         });
     return result;
 }
@@ -173,25 +198,8 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
 - (void)startMicrophone {
     mic = AVAudioEngine.new;
     AVAudioInputNode *node = mic.inputNode;
-    // VoiceProcessingIO must be configured before sampling the device format.
-    // The separate process tap still feeds the original playback to the Mac decoder.
-    BOOL isolate=parent && reducePlaybackEcho();
-    if (isolate) {
-        NSError *problem=nil;
-        if ([node setVoiceProcessingEnabled:YES error:&problem] && node.voiceProcessingEnabled) {
-            node.voiceProcessingOtherAudioDuckingConfiguration=(AVAudioVoiceProcessingOtherAudioDuckingConfiguration){
-                .enableAdvancedDucking=NO, .duckingLevel=AVAudioVoiceProcessingOtherAudioDuckingLevelMin
-            };
-            node.voiceProcessingAGCEnabled=NO;
-            // Give the duplex voice processor a valid silent downlink.
-            [mic connect:mic.mainMixerNode to:mic.outputNode format:[node outputFormatForBus:0]];
-        } else {
-            noteActivity(@"Mic · Echo cancellation unavailable");
-            mic=nil;
-            [parent end:@"Echo cancellation is unavailable on this audio device. Connect headphones and turn off Reduce speaker echo in the waveform’s right-click menu to use the raw mic."];
-            return;
-        }
-    } else if (parent) noteActivity(@"Mic · Raw input, echo cancellation off");
+    if (echo) noteActivity(@"Mic · Passive echo cancellation enabled");
+    else if (parent) noteActivity(@"Mic · Raw input");
     AVAudioFormat *format = [node outputFormatForBus:0];
     if (!format.channelCount || format.commonFormat != AVAudioPCMFormatFloat32 ||
         format.interleaved || ![self setupBuffers:format.sampleRate]) {
@@ -203,14 +211,13 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
     [node installTapOnBus:0 bufferSize:1024 format:format block:^(AVAudioPCMBuffer *buf, AVAudioTime *when) {
         Sound *sound = weakSelf;
         if (!sound) return;
-        receive(&sound->ring,buf.audioBufferList,sound->wake);
+        receive(&sound->ring,buf.audioBufferList,sound->wake,when.hostTimeValid ? when.hostTime : 0);
     }];
     NSError *error = nil;
     if (![mic startAndReturnError:&error]) {
-        [(parent ?: self) end:isolate ? @"Couldn’t start the processed mic. Try headphones and disable Reduce speaker echo in the waveform’s right-click menu." : (error.localizedDescription ?: @"Microphone unavailable.")];
+        [(parent ?: self) end:(error.localizedDescription ?: @"Microphone unavailable.")];
         return;
     }
-    if (isolate) noteActivity(@"Mic · macOS echo cancellation enabled");
     post(AudioReady,0,nil);
 }
 
@@ -239,6 +246,14 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
         secondary = Sound.new;
         secondary->parent = self;
         secondary->worker = worker;
+        if (reducePlaybackEcho()) {
+            Echo *e=calloc(1,sizeof(Echo));
+            if (e) e->state=speex_echo_state_init(EchoBlock,2400);
+            if (!e || !e->state) { free(e); [self end:@"Echo cancellation unavailable."]; return; }
+            int rate=16000;
+            speex_echo_ctl(e->state,SPEEX_ECHO_SET_SAMPLING_RATE,&rate);
+            secondary->echo=e;
+        }
     }
     dispatch_async(worker,^{
         [self prepareDecoder:language sharing:nil];
@@ -260,6 +275,9 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
     });
 }
 
+- (void)dealloc {
+    if (echo) { speex_echo_state_destroy(echo->state); free(echo); }
+}
 - (void)disconnect {
     if (mic) {
         [mic.inputNode removeTapOnBus:0];
@@ -279,6 +297,7 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
     [self drain];
     uint64_t dropped=atomic_load(&ring.dropped);
     if (dropped) noteActivity([NSString stringWithFormat:@"%@ · %llu input frames dropped",parent || (!secondary && useMicrophone()) ? @"Mic" : @"Mac",dropped]);
+    if (echo) flushEcho(echo,decoder,YES);
     [decoder finish];
     decoder = nil;
 }
@@ -296,8 +315,8 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
 - (void)end:(NSString *)error {
     if (![self detachInputs]) return;
     dispatch_async(worker,^{
-        [self->secondary finishChannel];
         [self finishChannel];
+        [self->secondary finishChannel];
         dispatch_async(dispatch_get_main_queue(),^{
             if (active == self) active = nil;
             post(error ? Failed : Stopped,0,error);

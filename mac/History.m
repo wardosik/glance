@@ -18,7 +18,6 @@ static NSInteger mode;
 static double lastEntry, chapter;
 static BOOL failed;
 static NSString * const service = @"com.nirtamir.glance.history.v1";
-static const double day = 86400;
 
 // Only fixed event descriptions, never transcript content, prompts or app names.
 static NSMutableArray *activity;
@@ -94,7 +93,7 @@ void finishHistory(void) {
 NSString *historyNotice(void) {
     if (textFolder().length) return @"Auto TXT on   ·   Plain text   ·   No audio";
     return @[@"Session only   ·   No audio files", @"Rolling text   ·   Clears on stop",
-             @"Encrypted text   ·   Last 24 hours   ·   No audio files"][MIN(2,MAX(0,historyMode()))];
+             @"Encrypted text   ·   Until deleted   ·   No audio files"][MIN(2,MAX(0,historyMode()))];
 }
 
 static NSString *folder(void) {
@@ -142,14 +141,6 @@ static BOOL keys(BOOL create) {
     return publicKey != NULL;
 }
 
-static BOOL prune(double now) {
-    sqlite3_stmt *stmt = NULL;
-    BOOL ok = sqlite3_prepare_v2(database,"DELETE FROM entries WHERE t < ?",-1,&stmt,NULL)==SQLITE_OK &&
-        sqlite3_bind_double(stmt,1,now-day)==SQLITE_OK && sqlite3_step(stmt)==SQLITE_DONE;
-    sqlite3_finalize(stmt);
-    return ok;
-}
-
 static BOOL writeRow(NSDictionary *entry, sqlite3_int64 rowID) {
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:entry format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
     if (!data || !keys(YES)) return NO;
@@ -179,7 +170,7 @@ static BOOL replaceRow(NSDictionary *original,NSString *words) {
         if (i!=NSNotFound) { session[i] = updated.copy; return YES; }
     }
     double stamp = [original[@"t"] doubleValue];
-    if (!database || stamp < NSDate.date.timeIntervalSince1970-day || !keys(NO)) return NO;
+    if (!database || !keys(NO)) return NO;
     sqlite3_stmt *stmt=NULL;
     if (sqlite3_prepare_v2(database,"SELECT rowid,sealed FROM entries WHERE t=?",-1,&stmt,NULL)!=SQLITE_OK) return NO;
     sqlite3_bind_double(stmt,1,stamp);
@@ -205,17 +196,13 @@ void reviseWords(NSDictionary *original, NSString *words, void (^done)(BOOL)) {
 static void reportFailure(void) {
     if (failed) return;
     failed = YES;
+    if (!session) session=NSMutableArray.array;
     noteActivity(@"Encrypted history unavailable");
     dispatch_async(dispatch_get_main_queue(),^{
         NSAlert *alert = NSAlert.new;
         alert.messageText = @"Glance can’t save history";
         alert.informativeText = @"Check Keychain access and disk space. Captions continue with temporary text only. Restart captions to retry.";
         [alert runModal];
-    });
-}
-void maintainHistory(void) {
-    dispatch_async(storage(),^{
-        if (openStore(NO) && !prune(NSDate.date.timeIntervalSince1970) && mode==2) reportFailure();
     });
 }
 void beginHistory(void) {
@@ -229,13 +216,9 @@ void beginHistory(void) {
         session = selected==0 ? NSMutableArray.array : nil;
         failed = NO;
         chapter = lastEntry = 0;
-        if (mode==2 && (!openStore(YES) || !keys(YES) || !prune(NSDate.date.timeIntervalSince1970))) reportFailure();
+        if (mode==2 && (!openStore(YES) || !keys(YES))) reportFailure();
         dispatch_async(dispatch_get_main_queue(), ^{ historyChanged(); });
     });
-}
-void markChapter(void) {
-    noteActivity(@"New chapter requested");
-    dispatch_async(storage(),^{ chapter = 0; });
 }
 void forgetSession(void) {
     dispatch_async(storage(),^{
@@ -246,7 +229,7 @@ void forgetSession(void) {
 
 static NSDictionary *appendTurn(NSString *words, BOOL mic, double t, uint64_t turn) {
     if (mic) micCount++; else macCount++;
-    if (mode==1 || failed) return nil;
+    if (mode==1) return nil;
     if (!appendTXT(words,mic,t)) {
         closeTXT();
         NSString *bad=textDirectory;
@@ -264,24 +247,26 @@ static NSDictionary *appendTurn(NSString *words, BOOL mic, double t, uint64_t tu
     if (!chapter || t-lastEntry >= 180 || t<lastEntry) chapter = t;
     lastEntry = t;
     NSDictionary *row = @{@"t":@(t),@"chapter":@(chapter),@"turn":@(turn),@"mic":@(mic),@"text":words};
-    if (mode==2) {
-        if (!saveRow(row)) { reportFailure(); return nil; }
-    } else [session addObject:row];
+    if (mode==2 && !failed && !saveRow(row)) reportFailure();
+    if (mode!=2 || failed) [session addObject:row];
     return row;
 }
 void recordWords(NSString *words, BOOL mic, uint64_t turn) {
     if (!words.length) return;
     double t = NSDate.date.timeIntervalSince1970;
+    displayDraft(nil,mic);
     dispatch_async(storage(),^{ @autoreleasepool { NSDictionary *row = appendTurn(words,mic,t,turn);
         if (row) dispatch_async(dispatch_get_main_queue(),^{ historyAppended(row); }); } });
 }
-static NSArray *readRows(double now, BOOL *invalid) {
+static NSArray *readRows(double start,double end, BOOL *invalid) {
     NSMutableArray *rows = NSMutableArray.array;
     sqlite3_stmt *stmt = NULL;
-    if (!prune(now) || sqlite3_prepare_v2(database,"SELECT sealed FROM entries ORDER BY t",-1,&stmt,NULL)!=SQLITE_OK) {
+    if (sqlite3_prepare_v2(database,"SELECT sealed FROM entries WHERE t>=? AND t<? ORDER BY t,rowid",-1,&stmt,NULL)!=SQLITE_OK) {
         *invalid = YES;
         return rows;
     }
+    sqlite3_bind_double(stmt,1,start);
+    sqlite3_bind_double(stmt,2,end);
     int status;
     while ((status=sqlite3_step(stmt))==SQLITE_ROW) @autoreleasepool {
         if (!keys(NO)) { *invalid = YES; break; }
@@ -290,20 +275,24 @@ static NSArray *readRows(double now, BOOL *invalid) {
             kSecKeyAlgorithmECIESEncryptionCofactorX963SHA256AESGCM,(__bridge CFDataRef)sealed,NULL));
         NSDictionary *row = plain ? [NSPropertyListSerialization propertyListWithData:plain options:0 format:nil error:nil] : nil;
         if ([row isKindOfClass:NSDictionary.class] && [row[@"text"] isKindOfClass:NSString.class] &&
-            [row[@"t"] doubleValue] >= now-day) [rows addObject:row];
+            [row[@"t"] doubleValue] >= start && [row[@"t"] doubleValue] < end) [rows addObject:row];
         else *invalid = YES;
     }
     if (status!=SQLITE_DONE) *invalid = YES;
     sqlite3_finalize(stmt);
     return rows;
 }
-void loadHistory(void (^done)(NSArray *,NSString *)) {
+void loadHistory(double start,double end,void (^done)(NSArray *,NSString *)) {
     dispatch_async(storage(),^{ @autoreleasepool {
         BOOL invalid = failed;
         NSArray *saved = @[];
-        if (openStore(NO)) saved = readRows(NSDate.date.timeIntervalSince1970,&invalid);
+        if (openStore(NO)) saved = readRows(start,end,&invalid);
         else if ([NSFileManager.defaultManager fileExistsAtPath:[folder() stringByAppendingPathComponent:@"captions.sqlite"]]) invalid = YES;
-        NSArray *rows = [saved arrayByAddingObjectsFromArray:session ?: @[]];
+        NSMutableArray *rows=saved.mutableCopy;
+        for (NSDictionary *row in session) {
+            double t=[row[@"t"] doubleValue];
+            if (t>=start && t<end) [rows addObject:row];
+        }
         NSString *message = invalid ? @"Some history is unavailable. Check Keychain and storage." : nil;
         dispatch_async(dispatch_get_main_queue(),^{ done(rows,message); });
     }});

@@ -20,6 +20,7 @@
 @end
 
 #define NSPanel OffscreenPanel
+static NSPoint testNotchPointer;
 #import "Surface.m"
 #import "CaptionWords.h"
 #import "CaptionStream.m"
@@ -161,6 +162,7 @@ static void testScroll(void) {
 
 static void sendTick(int delta) {
     CGEventRef cg = CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitLine,1,delta);
+    CGEventSetFlags(cg,0);
     [panel sendEvent:[NSEvent eventWithCGEvent:cg]];
     CFRelease(cg);
 }
@@ -330,17 +332,15 @@ int main() {
             NSCAssert(speechPack(source).length,@"Every source maps to a pack");
             if (![source isEqual:@"en"]) NSCAssert(translationRoute(source,@"en").count == 1,@"Every source can translate to English");
         }
-        NSCAssert(([localNames(@{@"models":@[@{@"name":@"tiny"},@{@"name":@"remote:cloud"},
-            @{@"name":@"alias",@"remote_host":@"elsewhere"}]}) isEqual:@[@"tiny"]]),@"Exclude remote models");
         prepareControls();
         NSCAssert(!captions && controls.compact,@"Dashboard first");
-        NSCAssert(controls.sourceMenu.segmentCount == 3 && controls.engine.numberOfItems == 3,@"Input and recognition choices");
+        NSCAssert(controls.sourceMenu.segmentCount == 3 && controls.engine.numberOfItems == 2,@"Input and recognition choices");
         NSCAssert(!selectedModel(),@"Raw recall by default");
         [controls populateModels:@[@"tiny"]];
         [controls.models selectItemAtIndex:1];
         NSCAssert(gc_light() && !selectedModel(),@"Light cleanup is offline");
         [controls.models selectItemAtIndex:2];
-        NSCAssert([selectedModel() isEqual:@"tiny"],@"Model picker");
+        NSCAssert((modelInstalled() ? [selectedModel() isEqual:@"Qwen 0.5B"] : !selectedModel()),@"Model picker");
         [controls.models selectItemAtIndex:0];
         NSWindow *p=[[NSWindow alloc] initWithContentRect:controls.view.bounds styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
         p.contentView=controls.view;
@@ -397,7 +397,7 @@ int main() {
         NSCAssert(!controls.proposedInput && !controls.pendingInput,@"Cancel the switch by reselecting the active input");
         NSPopUpButton *mirror=NSPopUpButton.new;
         connectCleanupMenu(mirror);
-        NSCAssert(mirror.numberOfItems==controls.models.numberOfItems && [mirror.menu itemWithTag:3],@"Download available from workspace");
+        NSCAssert(mirror.numberOfItems==controls.models.numberOfItems && [mirror.menu itemWithTag:modelInstalled() ? 4 : 3],@"Download available from workspace");
         [mirror selectItemAtIndex:1]; [controls changeModel:mirror];
         NSCAssert(gc_light(),@"Workspace and menu share cleanup settings");
         [mirror selectItemAtIndex:0]; [controls changeModel:mirror];
@@ -472,12 +472,33 @@ int main() {
         for (int i=0;i<48;i++) [island commitText:[NSString stringWithFormat:@"Review %d · The release checklist is ready for Friday.",i] microphone:i%2];
         NSArray *dialogue=@[@"Did the test build arrive?",@"Yes, the last two checks passed.",@"How does the smaller window look?",@"Both lines fit now.",@"When should we publish?",@"Let’s finish the review this afternoon."];
         for (NSUInteger i=0;i<dialogue.count;i++) [island commitText:dialogue[i] microphone:i%2];
+        testNotchPointer=NSMakePoint(NSMidX(compactPanel.frame),NSMidY(compactPanel.frame));
         [island mouseEntered:NSEvent.new];
-        NSCAssert(NSHeight(compactPanel.frame)==island.menuHeight+36,@"Hover adds two lines");
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.12]];
+        NSCAssert(NSHeight(compactPanel.frame)==island.menuHeight,@"Fast flyby stays compact");
+        [island mouseExited:NSEvent.new];
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.17]];
+        NSCAssert(NSHeight(compactPanel.frame)==island.menuHeight,@"Exit cancels pending dwell");
+        [island fitLeft:135 right:68];
+        NSString *longLine=@"This sentence is long enough to overflow the narrow header and must only appear once.";
+        [island commitText:longLine microphone:YES];
+        [island updateText:longLine microphone:YES];
+        testNotchPointer=NSMakePoint(NSMidX(compactPanel.frame),NSMidY(compactPanel.frame));
+        [island mouseEntered:NSEvent.new];
+        testNotchPointer.x+=45;
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.29]];
+        NSCAssert(NSHeight(compactPanel.frame)==island.menuHeight,@"Moving across the notch restarts dwell");
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.29]];
+        NSCAssert(NSHeight(compactPanel.frame)==island.menuHeight+66,@"Hover after dwell");
+        NSTextView *scrollText=[island valueForKey:@"history"];
+        NSCAssert([scrollText.string componentsSeparatedByString:longLine].count==2,@"One copy of long final");
+        for (NSView *v in island.subviews) if ([v isKindOfClass:NSTextField.class])
+            NSCAssert(![[(NSTextField *)v stringValue] isEqual:longLine],@"No repeated header");
+        [island fitLeft:420 right:68];
         snap(island,@"build/hover.png");
         [island toggleHistory];
         [island mouseExited:NSEvent.new];
-        NSCAssert(NSHeight(compactPanel.frame)==island.menuHeight+96,@"Pin six extra lines");
+        NSCAssert(NSHeight(compactPanel.frame)==island.menuHeight+126,@"Pin eight lines");
         snap(island,@"build/dialogue.png");
         NSScrollView *recent=[island valueForKey:@"scroll"];
         NSCAssert(NSMinY(recent.contentView.bounds)>0,@"Review follows the tail");
@@ -486,6 +507,21 @@ int main() {
         NSCAssert(NSMinY(recent.contentView.bounds)==20,@"Review stays scrolled up");
         [island toggleHistory];
         NSCAssert(NSHeight(compactPanel.frame)==island.menuHeight,@"Return to compact");
+        [island fitLeft:135 right:68];
+        CGFloat anchor=NSMaxX(compactPanel.frame);
+        island.maximumLeft=670;
+        NSEvent *(^dragEvent)(NSEventType,CGFloat,NSInteger)=^NSEvent *(NSEventType type,CGFloat x,NSInteger clicks) {
+            return [NSEvent mouseEventWithType:type location:NSMakePoint(x,16) modifierFlags:0 timestamp:0
+                windowNumber:compactPanel.windowNumber context:nil eventNumber:1 clickCount:clicks pressure:1];
+        };
+        [island mouseDown:dragEvent(NSEventTypeLeftMouseDown,6,1)];
+        [island mouseDragged:dragEvent(NSEventTypeLeftMouseDragged,-319,1)];
+        [island mouseUp:dragEvent(NSEventTypeLeftMouseUp,6,1)];
+        NSCAssert(island.stripWidth==460 && NSMaxX(compactPanel.frame)==anchor,@"Manual drag passes measured room and pins right edge");
+        [island fitLeft:125 right:68];
+        NSCAssert(island.stripWidth==460,@"Menu measurements respect manual sizing");
+        [island mouseDown:dragEvent(NSEventTypeLeftMouseDown,6,2)];
+        NSCAssert(island.stripWidth==125,@"Double click restores automatic fitting");
         [island updateText:@"I’ll send Maya the release notes." microphone:YES];
         for (NSUInteger j=0;j<250;j++) {
             CGFloat width=80+(j*7)%410, right=j%69;
