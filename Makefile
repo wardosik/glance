@@ -8,7 +8,7 @@ RES := $(APP)/Contents/Resources
 .PHONY: all check test test-overlay test-site clean zip run
 all: $(APP)/Contents/_CodeSignature/CodeResources
 
-.deps/ready: scripts/deps.sh scripts/native.sh scripts/models.py scripts/models.sha256
+.deps/ready: scripts/deps.sh scripts/native.sh
 	bash scripts/deps.sh
 	touch $@
 
@@ -26,10 +26,10 @@ build/Glance.icns: site/glance.svg scripts/icon.swift
 
 $(APP)/Contents/_CodeSignature/CodeResources: $(BIN) mac/Info.plist build/Glance.icns scripts/licenses.sh THIRD_PARTY.md assets/Silero-LICENSE.txt assets/languages.json LICENSE Makefile
 	mkdir -p $(RES)
-	rm -f $(RES)/*.tzf
+	rm -f $(RES)/*.tzf $(RES)/tinylid.bin $(RES)/silero_vad.onnx
 	rm -rf $(RES)/opus
 	cp mac/Info.plist $(APP)/Contents/
-	cp build/Glance.icns assets/languages.json .deps/models/silero_vad.onnx .deps/models/tinylid.bin $(RES)/
+	cp build/Glance.icns assets/languages.json $(RES)/
 	bash scripts/licenses.sh
 	codesign --force --sign - --timestamp=none $(APP)
 	codesign --verify --deep --strict $(APP)

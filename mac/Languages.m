@@ -62,6 +62,8 @@ NSArray *translationRoute(NSString *code, NSString *target) {
 NSArray *requiredPacks(NSString *code, NSString *target) {
     NSArray *sources = [code isEqual:@"auto"] ? @[@"en",@"he"] : @[code];
     NSMutableOrderedSet *packs = NSMutableOrderedSet.orderedSet;
+    [packs addObject:@"silero_vad.onnx"];
+    if ([code isEqual:@"auto"]) [packs addObject:@"tinylid.bin"];
     for (NSString *source in sources) [packs addObject:speechPack(source)];
     for (NSString *source in sources) [packs addObjectsFromArray:translationRoute(source,target)];
     return packs.array;
@@ -118,6 +120,7 @@ NSArray *requiredPacks(NSString *code, NSString *target) {
 
 // ASR packs and OPUS pairs can share a name, for example fr-de.
 static NSArray *speechMetadata(NSString *pack) {
+    if (catalog()[@"detectors"][pack]) return catalog()[@"detectors"][pack];
     return [pack hasPrefix:@"asr."] ? catalog()[@"packs"][[pack substringFromIndex:4]] : nil;
 }
 static NSString *revision(NSString *pack) {
@@ -135,6 +138,7 @@ NSString *packFolder(NSString *pack) {
     return [folder stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-%@",pack,revision(pack)]];
 }
 static NSArray *filenames(NSString *pack) {
+    if (catalog()[@"detectors"][pack]) return @[pack];
     return speechMetadata(pack) ? @[@"speech.tzf"] :
         @[@"config.json",@"shared_vocabulary.json",@"source.spm",@"target.spm",@"model.bin"];
 }
@@ -250,7 +254,11 @@ static BOOL unpack(NSString *gzip, NSString *path) {
     }
     NSMutableDictionary *receipt = NSMutableDictionary.dictionary;
     for (NSString *name in filenames(pack)) {
-        NSString *remote = asr ? [NSString stringWithFormat:@"models/%@.tzf.gz",[pack substringFromIndex:4]] : name;
+        NSString *remote = name;
+        if (asr) {
+            NSString *file = [pack hasPrefix:@"asr."] ? [[pack substringFromIndex:4] stringByAppendingString:@".tzf"] : name;
+            remote = [NSString stringWithFormat:@"models/%@.gz",file];
+        }
         NSString *dest = [dir stringByAppendingPathComponent:name];
         NSString *tmp = asr ? [dest stringByAppendingString:@".gz"] : dest;
         NSDictionary *meta = metadata[name];
@@ -295,6 +303,8 @@ static BOOL unpack(NSString *gzip, NSString *path) {
         for (NSString *pack in packs) {
             if (self.cancelled) break;
             self.label = [NSString stringWithFormat:@"%@ · %@",speechMetadata(pack) ? @"Speech" : @"Translation",pack.pathExtension.length ? pack.pathExtension.uppercaseString : pack.uppercaseString];
+            if ([pack isEqual:@"silero_vad.onnx"]) self.label = @"Voice detection";
+            if ([pack isEqual:@"tinylid.bin"]) self.label = @"Language detection";
             if (verifyPack(pack)) continue;
             NSString *dest = packFolder(pack);
             NSString *dir = [dest.stringByDeletingLastPathComponent stringByAppendingPathComponent:NSUUID.UUID.UUIDString];

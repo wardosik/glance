@@ -9,7 +9,6 @@ typedef NS_ENUM(uint64_t, Action) {
     ReviewExpired, Recall, ExpireHistory
 };
 void post(Action action, uint64_t arg, NSString *text);
-NSString *resource(NSString *relative);
 static inline BOOL useMicrophone(void) {
     return [NSUserDefaults.standardUserDefaults boolForKey:@"Microphone"];
 }

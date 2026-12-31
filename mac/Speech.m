@@ -7,8 +7,8 @@
 
 extern const char *gl_translate(const char *dir, const char *text, const char *prefix);
 
-NSString *resource(NSString *relative) {
-    return [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:relative];
+static NSString *detector(NSString *file) {
+    return verifyPack(file) ? [packFolder(file) stringByAppendingPathComponent:file] : nil;
 }
 
 static dispatch_queue_t queue;
@@ -97,7 +97,8 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     if (!self) return nil;
     emit = [output copy];
     char error[512] = {};
-    NSString *vadPath = resource(@"silero_vad.onnx");
+    NSString *vadPath = detector(@"silero_vad.onnx");
+    if (!vadPath) return nil;
     lowCPU = ![NSUserDefaults.standardUserDefaults boolForKey:@"FastDrafts"];
     automatic = language == 2;
     if (language >= speechCodes().count) return nil;
@@ -111,7 +112,9 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
         tinyasr_set_threads(models[i], lowCPU ? 1 : 3);
     }
     if (language == 2) {
-        NSData *lid = [NSData dataWithContentsOfFile:resource(@"tinylid.bin")];
+        NSString *path = detector(@"tinylid.bin");
+        if (!path) return nil;
+        NSData *lid = [NSData dataWithContentsOfFile:path];
         NSData *vad = [NSData dataWithContentsOfFile:vadPath];
         identifier = tinylid_load(lid.bytes, lid.length);
         if (!identifier || tinylid_set_vad(identifier,vad.bytes,vad.length)) return nil;

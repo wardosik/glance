@@ -1,5 +1,15 @@
 {
   "asr": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+  "detectors": {
+    "silero_vad.onnx": [
+      1936861,
+      "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13"
+    ],
+    "tinylid.bin": [
+      3877996,
+      "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876"
+    ]
+  },
   "models": {
     "af-de": "483416ebf27d0da6d2e9bca5929f9b684e7407b3",
     "af-en": "fb7eadff9cc43bd3c2f3a9ebc3665e9aa8f61803",

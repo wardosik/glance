@@ -238,6 +238,9 @@ int main() {
         choice.target = @"en";
         choice.enabled = YES;
         NSCAssert(speechCodes().count == 95 && targetNames().count > 200, @"Speech variants, Auto and translation targets");
+        NSCAssert([requiredPacks(@"auto",nil) containsObject:@"tinylid.bin"] &&
+                  ![requiredPacks(@"en",nil) containsObject:@"tinylid.bin"],@"Only Auto needs language detection");
+        NSCAssert([requiredPacks(@"es",nil) containsObject:@"silero_vad.onnx"],@"Shared VAD");
         NSCAssert([speechPack(@"es") isEqual:speechPack(@"pt")],@"Shared pack");
         NSCAssert(![speechPack(@"fr") isEqual:@"fr-de"],@"Separate speech and translation caches");
         NSCAssert([translationRoute(@"es",@"en") isEqual:@[@"es-en"]],@"Direct Spanish to English");

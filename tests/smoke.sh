@@ -4,6 +4,7 @@ app=build/Glance.app/Contents/MacOS/Glance
 mkdir -p build
 export GLANCE_MODEL_DIR="${GLANCE_MODEL_DIR:-$PWD/build/test-models}"
 "$app" --download auto he
+python3 scripts/models.py
 "$app" --download es en
 afconvert -f WAVE -d LEI16@16000 -c 1 site/demo.mp3 build/spanish.wav
 "$app" --smoke build/spanish.wav es en | tee build/spanish.txt

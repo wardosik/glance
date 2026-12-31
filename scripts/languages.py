@@ -58,7 +58,7 @@ def display(code):
 
 def main():
     tiny = json.loads(fetch(HUB + 'api/models/TelegramMessenger/TinyASR/revision/' + ASR + '?blobs=true'))
-    files = {item['rfilename']: item['lfs'] for item in tiny['siblings'] if item['rfilename'].endswith('.tzf.gz')}
+    files = {item['rfilename']: item['lfs'] for item in tiny['siblings'] if item['rfilename'].endswith(('.tzf.gz', '.onnx.gz', '.bin.gz'))}
     web = fetch(f'https://raw.githubusercontent.com/dkaraush/tinyasr/{ENGINE}/web/index.html')
     packs, sources = {}, {}
     for pack, languages in re.findall(r'file: "([^.]+).tzf".*?langs: (\[.*?\])', web):
@@ -95,7 +95,11 @@ def main():
         code = {'pes': 'fa', 'zlm-Latn': 'ms-Latn'}.get(code, code)
         tokens[code] = token
         targets[code] = display(code)
-    catalog = dict(asr=ASR, packs=packs, sources=sources, targets=targets, tokens=tokens, models=models)
+    detectors = {}
+    for name in ('silero_vad.onnx', 'tinylid.bin'):
+        meta = files['models/' + name + '.gz']
+        detectors[name] = [meta['size'], meta['sha256']]
+    catalog = dict(asr=ASR, detectors=detectors, packs=packs, sources=sources, targets=targets, tokens=tokens, models=models)
     assert all(code in targets or any(t.startswith(code+"-") for t in targets) for code in inputs)
     print(len(sources), 'speech choices,', len(targets), 'targets,', len(models), 'OPUS packs')
     Path('assets/languages.json').write_text(json.dumps(catalog, ensure_ascii=False, sort_keys=True, indent=2)+'\n')

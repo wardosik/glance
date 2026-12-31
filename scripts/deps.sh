@@ -21,4 +21,3 @@ checkout ct2 OpenNMT/CTranslate2 9682411cc1fe1251617838ea02e70fa91112159b
 checkout sp google/sentencepiece 31646a467d2051eb904e0b45de3a73e91fe1c1e3
 (cd .deps/tinyasr && cargo build --offline --release --features c-api)
 bash scripts/native.sh
-python3 scripts/models.py
