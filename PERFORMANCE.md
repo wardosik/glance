@@ -1,5 +1,27 @@
 # Glance workspace measurements
 
+## Regression checks in 0.11.0
+
+A single run per prerecorded English case on the M4 Pro with 20 ms pacing and no translation. First draft starts at playback after loading the model. Peak physical memory comes from the process footprint in `/usr/bin/time -l`. These numbers exclude live input devices, voice processing, desktop rendering and optional Ollama.
+
+| Case | First draft | Peak feed overrun | CPU seconds | Peak MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Plan, 8.05 s | 340 ms | 91 ms | 3.50 | 109 |
+| Fast, 9.785 s | 512 ms | 102 ms | 4.11 | 111 |
+| Fast plus a short second input | 508 ms | 103 ms | 4.72 | 108 |
+
+The two prerecorded streams also matched their individual outputs in the smoke suite. This checks routing and shared decoder state. A microphone can still pick up playback acoustically.
+
+- `make test-workspace` checks 200 live appends, source changes, pauses, retained selection, drafts outside the transcript, returning to Latest and activity refresh.
+- `make test-overlay` checks 250 different combinations of menu space, hover, pinning, review scroll position and collapse without ordering test panels onto the desktop.
+- `make test-voice VOICE_ARGS=--pending` runs 100 cancellation races against an inert permission fixture. This path opens no devices.
+- The other voice tests require explicit access to devices. `make test-voice VOICE_ARGS=--mic-only` briefly exercises the processed microphone using a dummy system tap. It delivered 11,194 resampled frames and stopped. The original combined test stalled in Core Audio while creating the system tap. The new startup sequence resolves that step off-main before opening the microphone. Live acoustic rejection and simultaneous device capture still need validation.
+- With Accessibility enabled for the test process, `make test-insert ELECTRON=/path/to/Electron` opens disposable test editors. Run with `GLANCE_COLD_EDITOR=1` to start Electron without pre-enabled accessibility. In one native and two Electron 45.8.2 runs, each accepted 100 consecutive multilingual insertions, a 3,200-character replacement, and rejected cursor, field and password changes. These tests use synthetic text and no third-party account.
+
+### Local model selection
+
+Three synthetic tasks covered an order recap, a three-word launch title and a decision with an owner and deadline. At temperature zero, the 88 MB and 105 MB [SmolLM2 135M variants](https://ollama.com/library/smollm2/tags) changed a completed cancellation into a future action. Both missed the title-length constraint and neither reliably reported the decision. [Qwen2.5 0.5B](https://ollama.com/library/qwen2.5:0.5b) retained the decision and action but also missed the title length. Timings for these short responses were 299–741 ms for SmolLM2 and 337–717 ms for Qwen, including loading with an immediate unload requested. Model sizes refer to downloads. This small comparison supports leaving automatic chapter highlights extractive and model-free. Review generated answers against the transcript.
+
 ## Channel checks in 0.10.0
 
 The smoke test interleaves two different English WAV fixtures through separate decoders with shared weights. Each final transcript matched its own single-input run byte for byte. This checks decoder isolation. It cannot measure microphone leakage from speakers, live latency or real meeting accuracy. Workspace → Activity reports the first signal per input, dropped audio frames on overflow and finalized line counts when stopped. No continuous CPU or memory sampler runs in Glance.

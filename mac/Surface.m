@@ -34,13 +34,13 @@ static NSBezierPath *notchPath(NSRect bounds) {
 // Lay out one continuous text run in the two safe regions. Never draw
 // characters into the camera gap or grab clicks from menus underneath it.
 - (void)drawRibbonLine:(NSString *)line tag:(NSString *)tag y:(CGFloat)y {
-    if (!line.length) return;
+    if (!line.length || _leftRoom<55) return;
     NSColor *accent=[tag isEqual:@"MIC"] ? NSColor.systemMintColor : [NSColor colorWithSRGBRed:.77 green:.74 blue:1 alpha:1];
     NSNumber *outline=_tileAlpha<.5 ? @(-3) : @0;
     NSDictionary *label=@{NSFontAttributeName:[NSFont monospacedSystemFontOfSize:9 weight:NSFontWeightBold],
         NSForegroundColorAttributeName:accent, NSStrokeWidthAttributeName:outline,NSStrokeColorAttributeName:NSColor.blackColor};
     [tag drawAtPoint:NSMakePoint(9,y+1) withAttributes:label];
-    NSDictionary *attrs=@{NSFontAttributeName:[NSFont systemFontOfSize:11 weight:NSFontWeightBold],
+    NSDictionary *attrs=@{NSFontAttributeName:[NSFont systemFontOfSize:10 weight:NSFontWeightSemibold],
         NSForegroundColorAttributeName:NSColor.whiteColor,NSStrokeWidthAttributeName:outline,NSStrokeColorAttributeName:NSColor.blackColor};
     CGFloat space=_leftRoom-40;
     NSString *a=line, *b=@"";
@@ -174,9 +174,20 @@ static NSBezierPath *notchPath(NSRect bounds) {
     NSString *_words[2];
     BOOL _mic[2];
     NSTimer *_expiry[2];
+    BOOL _resizing;
+    CGFloat _anchor;
+    BOOL _hovering, _pinned;
+    NSTrackingArea *_tracking;
+    NSMutableArray *_recent;
+    NSScrollView *_scroll;
+    NSTextView *_history;
+    DashboardButton *_more;
 }
 - (instancetype)initWithFrame:(NSRect)frame {
     if (!(self=[super initWithFrame:frame])) return nil;
+    _availableLeft=140;
+    _widthLimit=[NSUserDefaults.standardUserDefaults doubleForKey:@"NotchWidthLimit"];
+    self.rightRoom=68;
     self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     self.wantsLayer = YES;
     NSMutableArray *items=NSMutableArray.array;
@@ -192,11 +203,30 @@ static NSBezierPath *notchPath(NSRect bounds) {
         [self addSubview:b]; [items addObject:b];
     }
     _buttons=items;
+    _recent=NSMutableArray.array;
+    _scroll=[NSTextView scrollableTextView];
+    _scroll.drawsBackground=NO;
+    _scroll.hasVerticalScroller=NO;
+    _scroll.hidden=YES;
+    _history=_scroll.documentView;
+    _history.drawsBackground=NO;
+    _history.editable=_history.selectable=NO;
+    _history.textContainerInset=NSZeroSize;
+    _history.textContainer.lineFragmentPadding=0;
+    _history.textContainer.widthTracksTextView=YES;
+    _history.autoresizingMask=NSViewWidthSizable;
+    [self addSubview:_scroll];
+    _more=DashboardButton.new;
+    _more.bordered=NO;
+    _more.target=self;
+    _more.action=@selector(toggleHistory);
+    _more.hidden=YES;
+    [self addSubview:_more];
     for (int i=0;i<2;i++) {
         _labels[i]=[NSTextField labelWithString:@""];
         _labels[i].font=[NSFont monospacedSystemFontOfSize:9 weight:NSFontWeightBold];
         _lines[i]=[NSTextField labelWithString:@""];
-        _lines[i].font=[NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+        _lines[i].font=[NSFont systemFontOfSize:10 weight:NSFontWeightMedium];
         _lines[i].lineBreakMode=NSLineBreakByTruncatingHead;
         for (NSTextField *v in @[_labels[i],_lines[i]]) {
             v.hidden=YES; v.wantsLayer=YES; [self addSubview:v];
@@ -217,7 +247,7 @@ static NSBezierPath *notchPath(NSRect bounds) {
     self.needsLayout=YES;
 }
 - (void)refresh {
-    BOOL show=_listening && !_expanded && _hasCutout && !_showingRibbon;
+    BOOL show=_listening && !_expanded && _hasCutout && !_showingRibbon && self.rightRoom>=24;
     if (show && !_handle.visible) [_handle orderFrontRegardless];
     if (!show && _handle.visible) [_handle orderOut:nil];
     self.needsDisplay=YES;
@@ -231,7 +261,88 @@ static NSBezierPath *notchPath(NSRect bounds) {
     for (NSButton *b in _buttons) { [b setAccessibilityLabel:b.toolTip]; b.needsDisplay=YES; }
     for (int i=0;i<2;i++) [self renderLine:i];
 }
+- (void)commitText:(NSString *)words microphone:(BOOL)mic {
+    if (!words.length) return;
+    if (_recent.count>=40) [_recent removeObjectAtIndex:0];
+    [_recent addObject:@{@"mic":@(mic),@"text":words}];
+    [self renderHistory:NO];
+}
+- (void)renderHistory:(BOOL)reset {
+    if (_scroll.hidden) return;
+    CGFloat y=NSMinY(_scroll.contentView.bounds);
+    BOOL bottom=reset || NSMaxY(_scroll.contentView.bounds)+3>=NSHeight(_history.frame);
+    NSMutableParagraphStyle *style=NSMutableParagraphStyle.new;
+    style.minimumLineHeight=style.maximumLineHeight=15;
+    style.headIndent=26;
+    NSMutableAttributedString *text=NSMutableAttributedString.new;
+    NSMutableArray *items=_recent.mutableCopy;
+    for (int i=0;i<2;i++) {
+        if (!_words[i].length) continue;
+        // A fully visible header needs no duplicate in the scrollback.
+        BOOL fits=!_lines[i].hidden && _lines[i].intrinsicContentSize.width<=NSWidth(_lines[i].frame);
+        BOOL known=NO;
+        for (NSDictionary *row in _recent.reverseObjectEnumerator) {
+            if ([row[@"mic"] boolValue]!=_mic[i]) continue;
+            known=[row[@"text"] isEqual:_words[i]];
+            if (known && fits) [items removeObjectIdenticalTo:row];
+            break;
+        }
+        if (!fits && !known && (_dual || i==1)) [items addObject:@{@"mic":@(_mic[i]),@"text":_words[i]}];
+    }
+    for (NSDictionary *row in items) {
+        BOOL mic=[row[@"mic"] boolValue];
+        NSString *tag=mic ? @"MIC  " : @"MAC  ";
+        if (text.length) tag=[@"\n" stringByAppendingString:tag];
+        [text appendAttributedString:[[NSAttributedString alloc] initWithString:tag attributes:@{
+            NSParagraphStyleAttributeName:style, NSFontAttributeName:[NSFont monospacedSystemFontOfSize:9 weight:NSFontWeightBold],
+            NSForegroundColorAttributeName:mic ? NSColor.systemMintColor : [NSColor colorWithSRGBRed:.76 green:.72 blue:1 alpha:1]}]];
+        [text appendAttributedString:[[NSAttributedString alloc] initWithString:row[@"text"] attributes:@{
+            NSParagraphStyleAttributeName:style, NSFontAttributeName:[NSFont systemFontOfSize:11 weight:NSFontWeightMedium],
+            NSForegroundColorAttributeName:NSColor.whiteColor}]];
+    }
+    [_history.textStorage setAttributedString:text];
+    [_history.layoutManager ensureLayoutForTextContainer:_history.textContainer];
+    CGFloat limit=MAX(0,NSHeight(_history.frame)-NSHeight(_scroll.contentView.bounds));
+    [_scroll.contentView scrollToPoint:NSMakePoint(0,bottom ? limit : MIN(limit,y))];
+    [_scroll reflectScrolledClipView:_scroll.contentView];
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_tracking && !_expanded) { [self removeTrackingArea:_tracking]; _tracking=nil; }
+    if (!_tracking && _expanded) {
+        _tracking=[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited|
+            NSTrackingActiveAlways|NSTrackingInVisibleRect owner:self userInfo:nil];
+        [self addTrackingArea:_tracking];
+    }
+}
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+- (void)mouseEntered:(NSEvent *)event {
+    if (!_expanded || !_listening || _hovering) return;
+    _hovering=YES;
+    if (!_pinned) [self expand:YES animated:YES];
+}
+- (void)mouseExited:(NSEvent *)event {
+    if (!_hovering) return;
+    _hovering=NO;
+    if (!_pinned && _expanded) [self expand:YES animated:NO];
+}
+- (void)toggleHistory {
+    if (!_expanded || !_listening) return;
+    _pinned=!_pinned;
+    [self expand:YES animated:YES];
+}
+- (void)scrollWheel:(NSEvent *)event {
+    if (_scroll.hidden) [super scrollWheel:event];
+    else [_scroll scrollWheel:event];
+}
 - (void)clearText {
+    [_recent removeAllObjects];
+    _history.string=@"";
+    _hovering=_pinned=NO;
+    [self clearLines];
+    if (_expanded) [self expand:YES animated:NO];
+}
+- (void)clearLines {
     for (int i=0;i<2;i++) {
         [_expiry[i] invalidate]; _expiry[i]=nil;
         _words[i]=nil; _lines[i].stringValue=@"";
@@ -252,15 +363,16 @@ static NSBezierPath *notchPath(NSRect bounds) {
         _expiry[i]=[NSTimer scheduledTimerWithTimeInterval:4 repeats:NO block:^(NSTimer *timer) {
             RestingNotch *view=weak;
             if (!view) return;
-            if (!view.dual) { [view clearText]; return; }
+            if (!view.dual) { [view clearLines]; [view renderHistory:NO]; return; }
             view->_words[i]=nil; view->_expiry[i]=nil;
-            [view renderLine:i];
+            [view renderLine:i]; [view renderHistory:NO];
         }];
         _expiry[i].tolerance=.2;
     }
     if (!_expanded) return;
     if (!_dual) [self renderLine:0];
     [self renderLine:i];
+    [self renderHistory:NO];
     if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
         CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
         fade.fromValue=@.78; fade.toValue=@1; fade.duration=.09;
@@ -272,16 +384,54 @@ static NSBezierPath *notchPath(NSRect bounds) {
     else if (_action) _action(button.tag);
 }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
-- (void)mouseDown:(NSEvent *)event {}
+- (CGFloat)stripWidth {
+    return _widthLimit>0 ? MIN(_availableLeft,_widthLimit) : _availableLeft;
+}
+- (void)fitLeft:(CGFloat)space right:(CGFloat)right {
+    _availableLeft=MAX(0,floor(space));
+    self.rightRoom=MAX(0,MIN(68,floor(right)));
+    if (_expanded) [self expand:YES animated:NO];
+    else [self refresh];
+}
+- (void)resetCursorRects {
+    [super resetCursorRects];
+    if (_expanded && [self stripWidth]>70)
+        [self addCursorRect:NSMakeRect(0,0,12,NSHeight(self.bounds)) cursor:NSCursor.resizeLeftRightCursor];
+}
+- (void)mouseDown:(NSEvent *)event {
+    if (!_expanded) return;
+    if (event.locationInWindow.x>12) { [self toggleHistory]; return; }
+    if (event.clickCount==2) {
+        _widthLimit=0;
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"NotchWidthLimit"];
+        [self expand:YES animated:NO];
+        return;
+    }
+    _resizing=YES;
+    _anchor=NSMinX(self.window.frame)+[self stripWidth];
+}
+- (void)mouseDragged:(NSEvent *)event {
+    if (!_resizing) return;
+    CGFloat proposed=_anchor-[self.window convertPointToScreen:event.locationInWindow].x;
+    _widthLimit=proposed>=_availableLeft-2 ? 0 : MAX(120,round(proposed));
+    [self expand:YES animated:NO];
+}
+- (void)mouseUp:(NSEvent *)event {
+    if (_resizing) [NSUserDefaults.standardUserDefaults setDouble:_widthLimit forKey:@"NotchWidthLimit"];
+    _resizing=NO;
+}
 - (void)expand:(BOOL)open animated:(BOOL)animated {
     _expanded=open;
+    if (!open) { _hovering=_pinned=NO; _history.string=@""; }
+    [self updateTrackingAreas];
     [self refresh];
     NSWindow *window=self.window;
     window.ignoresMouseEvents=!open;
     NSRect frame=_collapsed;
     if (open) {
-        CGFloat h=MIN(self.menuHeight,38);
-        frame=NSMakeRect(round(NSMidX(_collapsed)-self.cameraWidth/2-198),_topEdge-h,self.cameraWidth+266,h);
+        CGFloat h=MIN(self.menuHeight,38)+(_pinned ? 96 : _hovering ? 36 : 0);
+        CGFloat left=[self stripWidth];
+        frame=NSMakeRect(round(NSMidX(_collapsed)-self.cameraWidth/2-left),_topEdge-h,left+self.cameraWidth+self.rightRoom,h);
     } else {
         if (window.keyWindow || (!_listening && !_busy)) [window orderOut:nil];
         for (int i=0;i<2;i++) _lines[i].stringValue=@"";
@@ -289,6 +439,8 @@ static NSBezierPath *notchPath(NSRect bounds) {
     [window setFrame:frame display:NO];
     self.needsLayout=self.needsDisplay=YES;
     [self layoutSubtreeIfNeeded];
+    if (_scroll.hidden) _history.string=@"";
+    else [self renderHistory:animated];
     if (open || _listening || _busy) [window orderFrontRegardless];
     if (animated && open && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
         CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
@@ -298,23 +450,43 @@ static NSBezierPath *notchPath(NSRect bounds) {
 }
 - (void)layout {
     [super layout];
-    CGFloat h=NSHeight(self.bounds), size=MAX(1,MIN(26,h-4));
+    CGFloat h=NSHeight(self.bounds), bar=MIN(self.menuHeight,38), size=MAX(1,MIN(23,bar-3));
+    CGFloat extra=h-bar;
+    _more.hidden=_scroll.hidden=!_expanded || extra<30;
+    if (!_scroll.hidden) {
+        _scroll.frame=NSMakeRect(13,4,MAX(10,NSWidth(self.bounds)-51),extra-6);
+        _more.frame=NSMakeRect(NSWidth(self.bounds)-31,6,23,23);
+        _more.toolTip=_pinned ? @"Unpin recent speech" : @"Pin eight lines of recent speech";
+        [_more setAccessibilityLabel:_more.toolTip];
+        _more.image=[NSImage imageWithSystemSymbolName:_pinned ? @"chevron.up" : @"chevron.down" accessibilityDescription:nil];
+    }
+    CGFloat left=[self stripWidth];
+    BOOL room=self.rightRoom>=56;
+    BOOL extras=left>=(room ? 222 : 270);
+    CGFloat reserved=(room ? 0 : 51)+(extras ? 51 : 0);
     for (int i=0;i<2;i++) {
         BOOL label=_labels[i].stringValue.length>0;
-        CGFloat y=floor(h/2)+(i ? -14 : 0);
-        _labels[i].frame=NSMakeRect(10,y+1,24,12);
-        _lines[i].frame=NSMakeRect(label ? 36 : 11,y,label ? 92 : 117,14);
-        _labels[i].hidden=_lines[i].hidden=!_expanded;
+        CGFloat y=extra+floor(bar/2)+(i ? -14 : 0);
+        CGFloat x=label ? 39 : 14;
+        _labels[i].frame=NSMakeRect(13,y+1,24,12);
+        _lines[i].frame=NSMakeRect(x,y,MAX(0,left-x-reserved-6),14);
+        _labels[i].hidden=_lines[i].hidden=!_expanded || left<reserved+58;
     }
     for (NSButton *b in _buttons) {
-        b.hidden=!_expanded;
-        b.frame=NSMakeRect((b.tag<2 ? 134 : NSWidth(self.bounds)-60)+30*(b.tag%2),round((h-size)/2),26,size);
+        BOOL primary=b.tag>=2;
+        b.hidden=!_expanded || (primary ? (!room && left<54) : !extras);
+        CGFloat origin=primary ? (room ? NSWidth(self.bounds)-53 : left-53) : left-reserved;
+        b.frame=NSMakeRect(origin+25*(b.tag%2),extra+round((bar-size)/2),23,size);
     }
 }
 - (void)drawRect:(NSRect)dirty {
     if (_expanded) {
         [NSColor.blackColor setFill];
         [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(0,0,NSWidth(self.bounds),NSHeight(self.bounds)+10) xRadius:10 yRadius:10] fill];
+        if ([self stripWidth]>70) {
+            [[NSColor colorWithWhite:1 alpha:.34] setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(6,NSHeight(self.bounds)-MIN(self.menuHeight,38)/2-6,2,12) xRadius:1 yRadius:1] fill];
+        }
     } else {
         [(_busy ? NSColor.systemOrangeColor : NSColor.systemMintColor) setFill];
         [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:1 yRadius:1] fill];

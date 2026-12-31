@@ -15,6 +15,9 @@ static inline BOOL useMicrophone(void) {
 static inline BOOL bothInputs(void) {
     return [NSUserDefaults.standardUserDefaults integerForKey:@"Microphone"] == 2;
 }
+static inline BOOL reducePlaybackEcho(void) {
+    return bothInputs() && ![NSUserDefaults.standardUserDefaults boolForKey:@"UnprocessedBoth"];
+}
 static inline NSString *inputName(void) {
     return bothInputs() ? @"System + mic" : useMicrophone() ? @"Microphone" : @"System audio";
 }
@@ -23,7 +26,18 @@ void requestMicrophone(void (^done)(BOOL));
 void gc_stop(void);
 void disconnectForQuit(void);
 void postRecognition(Action action, uint64_t channel, NSString *text, uint64_t activity);
+void postUtterance(Action action,uint64_t channel,NSString *text,uint64_t signal,uint64_t turn);
 uint64_t gc_now(void);
+
+// Segment for display only. Never discard PCM or suppress simultaneous talk.
+typedef struct { uint64_t last, start; } SpeechTurn;
+static inline void observeTurn(SpeechTurn *turn,const float *samples,NSUInteger count,uint64_t now) {
+    double energy=0;
+    for (NSUInteger i=0;i<count;i++) energy+=samples[i]*samples[i];
+    if (!count || energy<count*0.000004) return;
+    if (!turn->last || now-turn->last>=1600) turn->start=now;
+    turn->last=now;
+}
 
 // Measure each input independently, before the decoder can queue a final
 // correction. Leave even quiet PCM untouched for recognition.
@@ -70,6 +84,7 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
 BOOL captionsEnabled(void);
 void refreshDashboard(void);
 void toggleDashboard(void);
+void recallFromMenu(void);
 void toggleCaptions(void);
 void enablePlacementCaptions(void);
 void syncCaptions(void);

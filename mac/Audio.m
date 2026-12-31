@@ -25,8 +25,9 @@ typedef struct {
     Recognizer *decoder;
     AVAudioConverter *converter;
     AVAudioPCMBuffer *input, *output;
-    BOOL running;
+    BOOL running, connecting, started;
     uint64_t lastSignal;
+    SpeechTurn turn;
     Sound *secondary;
     __weak Sound *parent;
 }
@@ -84,6 +85,7 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
                 if (hasAudioSignal(pcm,output.frameLength)) {
                     if (!lastSignal) noteActivity(parent || (!secondary && useMicrophone()) ? @"Mic · First signal" : @"Mac · First signal");
                     lastSignal = gc_now();
+                    observeTurn(&turn,pcm,output.frameLength,lastSignal);
                 }
                 [decoder feed:pcm count:output.frameLength];
             }
@@ -142,14 +144,54 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
         ^(const AudioTimeStamp *now,const AudioBufferList *in,const AudioTimeStamp *start,AudioBufferList *out,const AudioTimeStamp *end){
             receive(r,in,signal);
         });
-    if (result) return result;
-    return AudioDeviceStart(aggregate,proc);
+    return result;
+}
+- (OSStatus)activateSystem { return AudioDeviceStart(aggregate,proc); }
+
+// The system permission dialog can hold AudioDeviceCreateIOProcIDWithBlock
+// indefinitely. Create an inert tap off-main. Only the live owner may start it.
+- (void)prepareSystem {
+    connecting=YES;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        OSStatus status=[self connect];
+        dispatch_async(dispatch_get_main_queue(),^{
+            self->connecting=NO;
+            if (!self->running) { [self disconnect]; return; }
+            OSStatus error=status ?: [self activateSystem];
+            if (error) {
+                [self end:[NSString stringWithFormat:@"Couldn’t start system audio (%d). Check Glance under System Settings → Privacy & Security → Screen & System Audio Recording, then try again.",(int)error]];
+            } else {
+                self->started=YES;
+                if (self->secondary) [self->secondary startMicrophone];
+                else post(AudioReady,0,nil);
+            }
+        });
+    });
 }
 
 // Separate input rings and resamplers. Both sessions share model weights on one serial worker.
 - (void)startMicrophone {
     mic = AVAudioEngine.new;
     AVAudioInputNode *node = mic.inputNode;
+    // VoiceProcessingIO must be configured before sampling the device format.
+    // The separate process tap still feeds the original playback to the Mac decoder.
+    BOOL isolate=parent && reducePlaybackEcho();
+    if (isolate) {
+        NSError *problem=nil;
+        if ([node setVoiceProcessingEnabled:YES error:&problem] && node.voiceProcessingEnabled) {
+            node.voiceProcessingOtherAudioDuckingConfiguration=(AVAudioVoiceProcessingOtherAudioDuckingConfiguration){
+                .enableAdvancedDucking=NO, .duckingLevel=AVAudioVoiceProcessingOtherAudioDuckingLevelMin
+            };
+            node.voiceProcessingAGCEnabled=NO;
+            // Give the duplex voice processor a valid silent downlink.
+            [mic connect:mic.mainMixerNode to:mic.outputNode format:[node outputFormatForBus:0]];
+        } else {
+            noteActivity(@"Mic · Echo cancellation unavailable");
+            mic=nil;
+            [parent end:@"Echo cancellation is unavailable on this audio device. Connect headphones and turn off Reduce speaker echo in the waveform’s right-click menu to use the raw mic."];
+            return;
+        }
+    } else if (parent) noteActivity(@"Mic · Raw input, echo cancellation off");
     AVAudioFormat *format = [node outputFormatForBus:0];
     if (!format.channelCount || format.commonFormat != AVAudioPCMFormatFloat32 ||
         format.interleaved || ![self setupBuffers:format.sampleRate]) {
@@ -165,13 +207,10 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
     }];
     NSError *error = nil;
     if (![mic startAndReturnError:&error]) {
-        [(parent ?: self) end:error.localizedDescription ?: @"Microphone unavailable."];
+        [(parent ?: self) end:isolate ? @"Couldn’t start the processed mic. Try headphones and disable Reduce speaker echo in the waveform’s right-click menu." : (error.localizedDescription ?: @"Microphone unavailable.")];
         return;
     }
-    if (parent) {
-        OSStatus status = [parent connect];
-        if (status) { [parent end:@"System audio unavailable. Check Screen & System Audio Recording access."]; return; }
-    }
+    if (isolate) noteActivity(@"Mic · macOS echo cancellation enabled");
     post(AudioReady,0,nil);
 }
 
@@ -184,10 +223,10 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
         output:^(BOOL final,NSUInteger lang,NSString *text) {
             Sound *channel = weakSelf;
             if (!channel || !channel->lastSignal) return;
-            uint64_t signal = channel->lastSignal;
+            uint64_t signal = channel->lastSignal, start=channel->turn.start;
             dispatch_async(dispatch_get_main_queue(),^{
                 if (active == channel || (active && active->secondary == channel))
-                    postRecognition(final ? Final : Partial,offset+lang,text,signal);
+                    postUtterance(final ? Final : Partial,offset+lang,text,signal,start);
             });
         }];
 }
@@ -210,14 +249,13 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
             if (useMicrophone()) {
                 requestMicrophone(^(BOOL granted) {
                     if (!self->running) return;
-                    if (granted) [(self->secondary ?: self) startMicrophone];
+                    if (granted && self->secondary) [self prepareSystem];
+                    else if (granted) [self startMicrophone];
                     else [self end:nil];
                 });
                 return;
             }
-            OSStatus status = [self connect];
-            if (!status) post(AudioReady,0,nil);
-            if (status) [self end:[NSString stringWithFormat:@"Couldn’t start system audio (%d). Check Glance under System Settings → Privacy & Security → Screen & System Audio Recording, then try again.",(int)status]];
+            [self prepareSystem];
         });
     });
 }
@@ -229,7 +267,7 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
         mic = nil;
     }
     if (proc) {
-        AudioDeviceStop(aggregate,proc);
+        if (started) AudioDeviceStop(aggregate,proc);
         AudioDeviceDestroyIOProcID(aggregate,proc);
     }
     if (wake) dispatch_source_cancel(wake);
@@ -249,7 +287,9 @@ static void receive(Ring *r, const AudioBufferList *list, dispatch_source_t sign
     if (!running) return NO;
     running = NO;
     [secondary disconnect];
-    [self disconnect];
+    // While connecting there is no active IOProc. Its completion owns
+    // cleanup and checks running before activating either input.
+    if (!connecting) [self disconnect];
     return YES;
 }
 

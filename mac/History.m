@@ -31,6 +31,7 @@ void noteActivity(NSString *label) {
     if (activity.count==12) [activity removeObjectAtIndex:0];
     NSString *stamp = [NSDateFormatter localizedStringFromDate:NSDate.date dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterMediumStyle];
     [activity addObject:[NSString stringWithFormat:@"%@    %@",stamp,label]];
+    [NSNotificationCenter.defaultCenter postNotificationName:@"GlanceActivity" object:nil];
 }
 NSString *recentActivity(void) {
     return activity.count ? [activity.reverseObjectEnumerator.allObjects componentsJoinedByString:@"\n"] : @"No activity yet.";
@@ -243,7 +244,7 @@ void forgetSession(void) {
     });
 }
 
-static NSDictionary *appendWords(NSString *words, BOOL mic, double t) {
+static NSDictionary *appendTurn(NSString *words, BOOL mic, double t, uint64_t turn) {
     if (mic) micCount++; else macCount++;
     if (mode==1 || failed) return nil;
     if (!appendTXT(words,mic,t)) {
@@ -262,16 +263,16 @@ static NSDictionary *appendWords(NSString *words, BOOL mic, double t) {
     }
     if (!chapter || t-lastEntry >= 180 || t<lastEntry) chapter = t;
     lastEntry = t;
-    NSDictionary *row = @{@"t":@(t),@"chapter":@(chapter),@"mic":@(mic),@"text":words};
+    NSDictionary *row = @{@"t":@(t),@"chapter":@(chapter),@"turn":@(turn),@"mic":@(mic),@"text":words};
     if (mode==2) {
         if (!saveRow(row)) { reportFailure(); return nil; }
     } else [session addObject:row];
     return row;
 }
-void recordWords(NSString *words, BOOL mic) {
+void recordWords(NSString *words, BOOL mic, uint64_t turn) {
     if (!words.length) return;
     double t = NSDate.date.timeIntervalSince1970;
-    dispatch_async(storage(),^{ @autoreleasepool { NSDictionary *row = appendWords(words,mic,t);
+    dispatch_async(storage(),^{ @autoreleasepool { NSDictionary *row = appendTurn(words,mic,t,turn);
         if (row) dispatch_async(dispatch_get_main_queue(),^{ historyAppended(row); }); } });
 }
 static NSArray *readRows(double now, BOOL *invalid) {

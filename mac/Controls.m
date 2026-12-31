@@ -399,9 +399,9 @@ static NSPopover *popover;
     _history.shortcut = @"";
 }
 - (void)adjustOpacity:(NSSlider *)slider { setCaptionOpacity(slider.doubleValue/100.); }
-- (void)openDictionary:(id)sender { [popover close]; showDictionary(); }
+- (void)openDictionary:(id)sender { [popover performClose:nil]; showDictionary(); }
 - (void)openDashboard:(id)sender {
-    [popover close];
+    [popover performClose:nil];
     toggleDashboard();
 }
 - (void)toggleWindow:(id)sender { toggleCaptions(); }
@@ -411,8 +411,8 @@ static NSPopover *popover;
 }
 - (void)insertRecent:(id)sender {
     if (!_recording) return;
-    [popover close];
-    post(Recall,recallSeconds()*1000,selectedModel());
+    [popover performClose:nil];
+    recallFromMenu();
 }
 - (void)stopRecordingShortcut {
     if (_shortcutMonitor) [NSEvent removeMonitor:_shortcutMonitor];
@@ -421,7 +421,6 @@ static NSPopover *popover;
 }
 - (void)recordShortcut:(id)sender {
     if (_shortcutMonitor) { [self stopRecordingShortcut]; return; }
-    [_shortcutButton.window makeKeyWindow];
     _shortcutButton.title=@"Press keys…";
     __weak Controls *weak=self;
     _shortcutMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e) {

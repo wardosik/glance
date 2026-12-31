@@ -1,4 +1,5 @@
 #import "Glance.h"
+#import "Insertion.h"
 #import "History.h"
 #import "Languages.h"
 #import "CaptionStream.h"
@@ -45,6 +46,11 @@ static EventHotKeyRef hotKey, historyKey, recallKey;
 static NSTimer *expiry;
 static BOOL recallDown, toggleDown, quitting;
 static NSURLSessionDataTask *pendingCleanup;
+static NSUInteger insertGeneration;
+static pid_t menuSourcePID, insertPID;
+static BOOL popoverSourcePending;
+static void cancelInsertion(void);
+
 BOOL recallAvailable(void) { return recallKey != NULL; }
 bool gc_dual_input(void) { return bothInputs(); }
 bool gc_rolling(void) { return historyMode()!=0; }
@@ -58,12 +64,17 @@ static BOOL recentInput(uint64_t signal, uint64_t now) {
     return signal && now >= signal && now-signal < 1800;
 }
 
-static void enqueue(Action action, uint64_t arg, NSString *text, uint64_t activity) {
+static void enqueue(Action action, uint64_t arg, NSString *text, uint64_t activity, uint64_t turn) {
     if (quitting) return;
     NSCAssert(NSThread.isMainThread, @"Main thread required");
     if (action == Partial && [events.lastObject[1] unsignedLongLongValue] == arg && [events.lastObject.firstObject unsignedLongLongValue] == Partial)
         [events removeLastObject];
-    NSArray *event = @[@(action),@(arg),text ?: @"",@(activity)];
+    pid_t destination=0;
+    if (action==Recall) {
+        destination=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+        if (destination==getpid() && popoverSourcePending) destination=menuSourcePID;
+    }
+    NSArray *event = @[@(action),@(arg),text ?: @"",@(activity),@(destination),@(turn)];
     if (action == Toggle && (live || starting)) {
         if (finishing || [events.firstObject[0] integerValue] == Toggle) return;
         [events insertObject:event atIndex:0];
@@ -74,12 +85,15 @@ static void enqueue(Action action, uint64_t arg, NSString *text, uint64_t activi
 }
 
 void post(Action action, uint64_t arg, NSString *text) {
-    enqueue(action,arg,text,0);
+    enqueue(action,arg,text,0,0);
 }
 
 void postRecognition(Action action, uint64_t channel, NSString *text, uint64_t activity) {
+    postUtterance(action,channel,text,activity,0);
+}
+void postUtterance(Action action,uint64_t channel,NSString *text,uint64_t activity,uint64_t turn) {
     if (!activity || (!live && !starting)) return;
-    enqueue(action,channel,text,activity);
+    enqueue(action,channel,text,activity,turn);
 }
 
 static NSTextField *label(CGFloat size, NSColor *color) {
@@ -319,12 +333,69 @@ static void resetStreams(void) {
 - (void)openNotch:(id)sender { toggleDashboard(); }
 @end
 
+static void measureMenu(void);
+
 void toggleDashboard(void) {
     if (island.menuHeight<28) { showWorkspace(); return; }
     [island expand:!island.expanded animated:YES];
-    if (island.expanded) [compactPanel makeKeyWindow];
+    if (island.expanded) { [compactPanel makeKeyWindow]; measureMenu(); }
 }
 
+// Read only the frames of top-level menu headings. Never enumerate menu
+// contents or take screenshots. Measure on activation, not on each word.
+static NSUInteger measurement;
+static CGFloat menuEnd(pid_t pid,CGFloat boundary) {
+    if (pid<=0 || !AXIsProcessTrusted()) return 0;
+    AXUIElementRef owner=AXUIElementCreateApplication(pid);
+    AXUIElementSetMessagingTimeout(owner,.10);
+    CFTypeRef bar=NULL,children=NULL;
+    CGFloat end=0;
+    if (!AXUIElementCopyAttributeValue(owner,kAXMenuBarAttribute,&bar) && bar &&
+        !AXUIElementCopyAttributeValue((AXUIElementRef)bar,kAXChildrenAttribute,&children) && children) {
+        for (id child in [(__bridge NSArray *)children reverseObjectEnumerator]) {
+            AXUIElementRef entry=(__bridge AXUIElementRef)child;
+            CFTypeRef pos=NULL,size=NULL;
+            CGPoint point; CGSize extent;
+            if (!AXUIElementCopyAttributeValue(entry,kAXPositionAttribute,&pos) && pos &&
+                !AXUIElementCopyAttributeValue(entry,kAXSizeAttribute,&size) && size &&
+                CFGetTypeID(pos)==AXValueGetTypeID() && CFGetTypeID(size)==AXValueGetTypeID() &&
+                AXValueGetValue(pos,kAXValueCGPointType,&point) && AXValueGetValue(size,kAXValueCGSizeType,&extent) &&
+                point.x>=0 && point.x<boundary && extent.width>0) end=point.x+extent.width;
+            if (pos) CFRelease(pos);
+            if (size) CFRelease(size);
+            if (end) break;
+        }
+    }
+    if (children) CFRelease(children);
+    if (bar) CFRelease(bar);
+    CFRelease(owner);
+    return end;
+}
+static void reflowStrip(CGFloat room,CGFloat right) {
+    [island fitLeft:room right:right];
+    if (surface.ribbon && panel.visible && rawLine.length)
+        render(rawLine,rawTarget,NO,lastLayout,lastDual);
+}
+static void measureMenu(void) {
+    if (!island.hasCutout) return;
+    NSUInteger token=++measurement;
+    NSScreen *display=compactPanel.screen ?: NSScreen.mainScreen;
+    for (NSScreen *d in NSScreen.screens) if (d.safeAreaInsets.top>=28) { display=d; break; }
+    CGFloat edge=NSMaxX(display.auxiliaryTopLeftArea);
+    CGFloat start=NSMinX(display.auxiliaryTopRightArea);
+    CGFloat right=item.button.window.screen==display ? NSMinX(item.button.window.frame)-start-3 : 68;
+    pid_t pid=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+    if (island.expanded || island.showingRibbon || position==4) reflowStrip(135,right);
+    else { island.rightRoom=MAX(0,MIN(68,right)); return; }
+    if (!AXIsProcessTrusted() || display!=NSScreen.screens.firstObject) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        CGFloat end=menuEnd(pid,edge);
+        dispatch_async(dispatch_get_main_queue(),^{
+            if (quitting || token!=measurement || !end || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=pid) return;
+            reflowStrip(edge-end-7,right);
+        });
+    });
+}
 static void showIsland(void) {
     if (!compactPanel) {
         compactPanel = [[DashboardPanel alloc] initWithContentRect:NSZeroRect
@@ -369,12 +440,13 @@ static void showIsland(void) {
     island.hasCutout = top >= 28 && camera > 0;
     if (island.hasCutout) [notchHandle setFrameOrigin:NSMakePoint(NSMinX(display.auxiliaryTopRightArea)+1,
         round(NSMaxY(display.frame)-top/2-10))];
-    island.cameraWidth = MAX(camera,166);
+    island.cameraWidth = island.hasCutout ? camera : 166;
     island.menuHeight = top ?: MIN(29,NSMaxY(display.frame)-NSMaxY(display.visibleFrame));
     island.topEdge = NSMaxY(display.frame);
     // Keep the listening indicator inside the menu bar.
     island.collapsed = NSMakeRect(round(NSMidX(display.frame)-24),island.topEdge-MAX(top,2),48,2);
     [island expand:island.expanded animated:NO];
+    measureMenu();
     refreshDashboard();
 }
 BOOL captionsEnabled(void) { return captions; }
@@ -454,7 +526,7 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     if (!screen || ![NSScreen.screens containsObject:screen]) screen = NSScreen.mainScreen;
     NSScreen *notched=nil;
     if (layout==4) for (NSScreen *d in NSScreen.screens) if (d.safeAreaInsets.top>=28) { notched=d; break; }
-    surface.ribbon=notched!=nil;
+    surface.ribbon=notched!=nil && island.stripWidth>=55;
     body.hidden=surface.ribbon;
     panel.hasShadow=!surface.ribbon && !sourceFlow.outlined;
     if (surface.ribbon) {
@@ -463,9 +535,8 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
         panel.scrollEnabled=NO;
         NSRect left=notched.auxiliaryTopLeftArea, right=notched.auxiliaryTopRightArea;
         CGFloat h=MIN(notched.safeAreaInsets.top,38);
-        CGFloat available=NSMinX(item.button.window.frame)-NSMinX(right)-6;
-        surface.leftRoom=MIN(196,NSWidth(left));
-        surface.rightRoom=item.button.window.screen==notched ? MAX(0,MIN(68,available)) : 68;
+        surface.leftRoom=MIN(island.stripWidth,NSWidth(left));
+        surface.rightRoom=island.rightRoom;
         NSRect frame=NSMakeRect(NSMaxX(left)-surface.leftRoom,NSMaxY(notched.frame)-h,
             surface.leftRoom+NSMinX(right)-NSMaxX(left)+surface.rightRoom,h);
         if (!NSEqualRects(panel.frame,frame)) [panel setFrame:frame display:NO];
@@ -743,8 +814,7 @@ static GlanceDelegate *host;
     // a Stopped event in the outer Blood loop in order to leave that loop.
     quitting = YES;
     disconnectForQuit();
-    [pendingCleanup cancel];
-    pendingCleanup = nil;
+    cancelInsertion();
     [expiry invalidate];
     gc_hide();
     [compactPanel orderOut:nil];
@@ -760,6 +830,10 @@ static GlanceDelegate *host;
 - (void)copyRecent:(id)sender { post(CopyRecent,recallSeconds()*1000,nil); }
 - (void)openWorkspace:(id)sender { showWorkspace(); }
 - (void)openDashboard:(id)sender { toggleDashboard(); }
+- (void)toggleEcho:(id)sender {
+    [NSUserDefaults.standardUserDefaults setBool:reducePlaybackEcho() forKey:@"UnprocessedBoth"];
+    noteActivity(reducePlaybackEcho() ? @"Echo cancellation enabled for next session" : @"Raw microphone for next session");
+}
 - (NSMenu *)quickMenu {
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Glance"];
     BOOL capturing = (live || starting) && !finishing;
@@ -774,6 +848,13 @@ static GlanceDelegate *host;
             NSString *title=[NSString stringWithFormat:@"Copy last %lu seconds%@",(unsigned long)recallSeconds(),bothInputs() ? @" · Mic" : @""];
             [menu addItemWithTitle:title action:@selector(copyRecent:) keyEquivalent:@""].target=self;
         }
+    }
+    if (bothInputs()) {
+        NSMenuItem *echo=[menu addItemWithTitle:capturing ? @"Reduce speaker echo · Next session" : @"Reduce speaker echo"
+                                         action:@selector(toggleEcho:) keyEquivalent:@""];
+        echo.target=self;
+        echo.state=reducePlaybackEcho() ? NSControlStateValueOn : NSControlStateValueOff;
+        echo.toolTip=@"macOS voice processing for the mic in Both. Turn off for raw sound with headphones.";
     }
     [menu addItemWithTitle:@"Open Workspace" action:@selector(openWorkspace:) keyEquivalent:@""].target = self;
     [menu addItemWithTitle:@"Notch controls" action:@selector(openDashboard:) keyEquivalent:@""].target = self;
@@ -792,6 +873,7 @@ static GlanceDelegate *host;
         [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSMinY(sender.bounds)) inView:sender];
         return;
     }
+    menuSourcePID=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
     updateControls(live,starting,finishing,!blockedShortcut,historyKey!=NULL,position,language,bilingual,lineCount,reviewState);
     showControls(sender);
 }
@@ -892,6 +974,12 @@ uint64_t gc_open(void) {
         NSUInteger saved = [defaults integerForKey:@"Options"] % 10 + 10 * [speechCodes() indexOfObject:LanguageChoice.current.source];
         if (saved%10==0) saved++;
         showIsland();
+        [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidActivateApplicationNotification
+            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                if (!quitting && (island.expanded || island.showingRibbon || position==4)) measureMenu();
+            }];
+        if (item.button.window) [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidMoveNotification object:item.button.window
+            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){ if (!quitting) measureMenu(); }];
         return saved;
     }
 }
@@ -918,7 +1006,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
                 gc_hide();
             }
             if (recording) {
-                [island clearText];
+                [island clearText]; resetDrafts();
                 resetSuggestions();
                 beginHistory();
                 if (!registerRecall(recallBinding(),&recallKey)) recallKey=NULL;
@@ -941,8 +1029,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
             }
         }
         if (stopping || !recording) {
-            [pendingCleanup cancel];
-            pendingCleanup = nil;
+            cancelInsertion();
         }
 
         if (finishing != stopping && stopping) {
@@ -958,7 +1045,9 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
         }
         finishing = stopping;
         bilingual = showTranslation;
+        BOOL entering=layout==4 && position!=layout;
         position = layout;
+        if (entering) measureMenu();
         language = lang;
         lineCount = count;
         if (changed || stopping) refreshDashboard();
@@ -996,15 +1085,23 @@ Event gc_next(void) {
                 NSString *value = event[2];
                 if (action == Final || action == Partial) value = applyTerms(value);
                 if (action == Final && !finishing) observeTerms(value);
-                if (action == Final && live) recordWords(value,useMicrophone() && (!bothInputs() || [event[1] unsignedIntegerValue]>=1000));
-                if (action == Clear) { forgetSession(); resetSuggestions(); [island clearText]; }
+                if ((action==Partial || action==Final) && live) {
+                    BOOL mic=useMicrophone() && (!bothInputs() || [event[1] unsignedIntegerValue]>=1000);
+                    displayDraft(action==Partial ? value : nil,mic);
+                    if (action==Final) {
+                        recordWords(value,mic,[event[5] unsignedLongLongValue]);
+                        if (!finishing && historyMode()!=1) [island commitText:value microphone:mic];
+                    }
+                }
+                if (action == Recall) insertPID=[event[4] intValue];
+                if (action == Clear) { cancelInsertion(); forgetSession(); resetSuggestions(); [island clearText]; resetDrafts(); }
                 if (action == Stopped || action == Failed) {
                     finishHistory();
                     noteActivity(action == Stopped ? @"Capture stopped" : @"Capture failed");
                     resetSuggestions();
                     captions = NO;
                     inputActivity[0] = inputActivity[1] = 0;
-                    [island clearText];
+                    [island clearText]; resetDrafts();
 
                     gc_hide();
                     historyChanged();
@@ -1014,7 +1111,7 @@ Event gc_next(void) {
                     // Feed the dashboard at recognition time even during caption review.
                     if (live && !finishing && recentInput([event[3] unsignedLongLongValue],gc_now())) {
                         BOOL mic = useMicrophone() && (!bothInputs() || [event[1] unsignedIntegerValue]>=1000);
-                        [island updateText:[value componentsSeparatedByString:@"\n"].lastObject microphone:mic];
+                        [island updateText:[value stringByReplacingOccurrencesOfString:@"\n" withString:@" "] microphone:mic];
                     }
                 }
                 if (action == Final && [event[1] isEqual:events.firstObject[1]] && [events.firstObject.firstObject unsignedLongLongValue] == Partial)
@@ -1073,73 +1170,112 @@ void gc_export(BYTES(bytes),bool save) {
     }
 }
 
-// Write selected text directly. No synthetic submit key or clipboard history.
-static id attribute(AXUIElementRef element, CFStringRef name) {
-    CFTypeRef value = NULL;
-    if (element) AXUIElementCopyAttributeValue(element,name,&value);
-    return CFBridgingRelease(value);
+void recallFromMenu(void) {
+    popoverSourcePending=YES;
+    post(Recall,recallSeconds()*1000,selectedModel());
+    popoverSourcePending=NO;
 }
 
-static id insertionTarget(void) {
-    NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
-    if (!app || app.processIdentifier == getpid() || !AXIsProcessTrusted()) return nil;
-    AXUIElementRef owner = AXUIElementCreateApplication(app.processIdentifier);
-    id field = attribute(owner,kAXFocusedUIElementAttribute);
-    CFRelease(owner);
-    AXUIElementRef ref = (__bridge AXUIElementRef)field;
-    Boolean writable = false;
-    if (!ref || [attribute(ref,kAXSubroleAttribute) isEqual:@"AXSecureTextField"] ||
-        AXUIElementIsAttributeSettable(ref,kAXSelectedTextAttribute,&writable) || !writable) return nil;
-    return field;
+// Fallback stays local, takes no focus and never blocks Stop or Quit.
+@interface InsertNotice : NSObject
+@property NSPanel *panel;
+@property NSTimer *timer;
+@property(copy) NSString *words;
+@end
+@implementation InsertNotice
+- (void)close:(id)sender {
+    [_timer invalidate]; _timer=nil;
+    [_panel orderOut:nil]; _panel=nil; _words=nil;
 }
-
-static void offerCopy(NSString *text, NSString *reason) {
-    NSAlert *a = NSAlert.new;
-    a.messageText = @"Couldn’t insert recent speech";
-    a.informativeText = reason;
-    [a addButtonWithTitle:@"Cancel"];
-    [a addButtonWithTitle:@"Copy"];
-    [NSApp activate];
-    if (!AXIsProcessTrusted()) [a addButtonWithTitle:@"Open Accessibility"];
-    NSModalResponse response=[a runModal];
-    if (response==NSAlertThirdButtonReturn)
-        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
-    if (response == NSAlertSecondButtonReturn) {
-        [NSPasteboard.generalPasteboard prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
-        [NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString];
+- (void)copyText:(id)sender {
+    if (!_words.length) return;
+    [NSPasteboard.generalPasteboard prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
+    if ([NSPasteboard.generalPasteboard setString:_words forType:NSPasteboardTypeString]) {
+        noteActivity(@"Recent text copied"); [self close:nil];
     }
 }
-
-static void insertWords(id field, NSString *text) {
-    noteActivity(@"Requested insertion into focused field");
-    if (AXUIElementSetAttributeValue((__bridge AXUIElementRef)field,kAXSelectedTextAttribute,
-                                    (__bridge CFStringRef)text) != kAXErrorSuccess)
-        offerCopy(text,@"This field doesn’t support direct insertion.");
+- (void)access:(id)sender {
+    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
 }
-
+- (void)show:(NSString *)text reason:(NSString *)reason {
+    [self close:nil]; _words=text;
+    NSRect area=NSScreen.mainScreen.visibleFrame;
+    BOOL settings=text.length && !AXIsProcessTrusted();
+    CGFloat width=settings ? 475 : 404;
+    NSRect frame=NSMakeRect(round(NSMidX(area)-width/2),NSMinY(area)+18,width,46);
+    _panel=[[NSPanel alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+    _panel.hidesOnDeactivate=NO;
+    _panel.level=NSFloatingWindowLevel;
+    _panel.backgroundColor=NSColor.clearColor;
+    NSView *v=_panel.contentView;
+    v.wantsLayer=YES; v.layer.cornerRadius=13;
+    v.layer.backgroundColor=[NSColor colorWithWhite:.08 alpha:.98].CGColor;
+    v.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    NSTextField *label=[NSTextField labelWithString:reason];
+    label.frame=NSMakeRect(14,14,294,18); label.font=[NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    label.textColor=NSColor.whiteColor; [v addSubview:label];
+    if (settings) {
+        NSButton *b=[NSButton buttonWithTitle:@"Settings" target:self action:@selector(access:)];
+        b.frame=NSMakeRect(295,8,80,29); [v addSubview:b];
+    }
+    if (text.length) {
+        NSButton *copy=[NSButton buttonWithTitle:@"Copy" target:self action:@selector(copyText:)];
+        copy.frame=NSMakeRect(width-98,8,66,29); [v addSubview:copy];
+    }
+    NSButton *close=[NSButton buttonWithTitle:@"×" target:self action:@selector(close:)];
+    close.bordered=NO; close.frame=NSMakeRect(width-31,9,24,28);
+    [close setAccessibilityLabel:@"Dismiss"]; [v addSubview:close];
+    [_panel orderFrontRegardless];
+    _timer=[NSTimer scheduledTimerWithTimeInterval:text.length ? 12 : 3 repeats:NO block:^(NSTimer *t){ [self close:nil]; }];
+}
+@end
+static InsertNotice *notice;
+static void cancelInsertion(void) {
+    insertGeneration++;
+    [pendingCleanup cancel]; pendingCleanup=nil;
+    [notice close:nil];
+}
+static void offerCopy(NSString *text,NSString *why) {
+    if (!notice) notice=InsertNotice.new;
+    noteActivity(why);
+    [notice show:text reason:why];
+}
+static void deliver(Insertion *target,NSString *text) {
+    if ([target write:text]) noteActivity(@"Sent text to the focused editor");
+    else offerCopy(text,@"Field changed or unavailable. Copy instead.");
+}
 void gc_insert(BYTES(bytes),BYTES(request)) {
     @autoreleasepool {
-        if (!bytesLen || pendingCleanup) { NSBeep(); return; }
-        NSString *text = string(bytes,bytesLen);
-        id field = insertionTarget();
-        if (!field) {
-            offerCopy(text,AXIsProcessTrusted() ? @"Choose an editable text field, or copy the original words instead." :
-                @"Allow Glance under Privacy & Security → Accessibility for direct insertion, or copy the original words instead.");
+        if (!live || finishing || quitting || pendingCleanup) return;
+        cancelInsertion();
+        if (!bytesLen) {
+            offerCopy(nil,bothInputs() ? @"No recent microphone speech." : @"No recent speech.");
             return;
         }
-        if (!requestLen) { insertWords(field,text); return; }
-        id selection = attribute((__bridge AXUIElementRef)field,kAXSelectedTextRangeAttribute);
-        __block __weak NSURLSessionDataTask *task;
-        noteActivity(@"Dictation sent to local Ollama");
-        task = cleanSpeech([NSData dataWithBytes:request length:requestLen],^(NSString *result) {
-            if (!pendingCleanup || task != pendingCleanup) return;
-            pendingCleanup = nil;
-            if (!result.length) offerCopy(text,@"Ollama couldn’t clean up this text. Copy the original words instead.");
-            else if (![field isEqual:insertionTarget()] ||
-                     ![selection isEqual:attribute((__bridge AXUIElementRef)field,kAXSelectedTextRangeAttribute)])
-                offerCopy(result,@"The cursor moved while Ollama was working. Copy the result instead.");
-            else insertWords(field,result);
-        });
-        pendingCleanup = task;
+        NSString *text=string(bytes,bytesLen);
+        NSData *body=requestLen ? [NSData dataWithBytes:request length:requestLen] : nil;
+        NSUInteger generation=insertGeneration;
+        pid_t pid=insertPID;
+        BOOL (^valid)(void)=^BOOL{ return live && !finishing && !quitting && generation==insertGeneration; };
+        void (^resolve)(void)=^{
+            [Insertion resolve:pid valid:valid done:^(Insertion *target) {
+                if (!valid()) return;
+                if (!target) {
+                    offerCopy(text,AXIsProcessTrusted() ? @"No editable cursor found. Copy recent text." : @"Allow Accessibility to insert at the cursor.");
+                    return;
+                }
+                if (!body) { deliver(target,text); return; }
+                noteActivity(@"Dictation sent to local Ollama");
+                pendingCleanup=cleanSpeech(body,^(NSString *result) {
+                    if (!valid()) return;
+                    pendingCleanup=nil;
+                    if (!result.length) offerCopy(text,@"Cleanup failed. Copy original speech.");
+                    else deliver(target,result);
+                });
+            }];
+        };
+        if (pid!=getpid() && NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==getpid())
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,120*NSEC_PER_MSEC),dispatch_get_main_queue(),resolve);
+        else resolve();
     }
 }

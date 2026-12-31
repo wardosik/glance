@@ -466,7 +466,36 @@ int main() {
         [handleButton performClick:nil];
         NSCAssert(island.expanded && !notchHandle.visible,@"Chevron opens the dashboard");
         [island layoutSubtreeIfNeeded];
+        [island fitLeft:420 right:68];
+        NSCAssert(NSWidth(compactPanel.frame)==island.cameraWidth+488,@"Free space beside a short app menu");
         snap(island,@"build/island.png");
+        for (int i=0;i<48;i++) [island commitText:[NSString stringWithFormat:@"Review %d · The release checklist is ready for Friday.",i] microphone:i%2];
+        NSArray *dialogue=@[@"Did the test build arrive?",@"Yes, the last two checks passed.",@"How does the smaller window look?",@"Both lines fit now.",@"When should we publish?",@"Let’s finish the review this afternoon."];
+        for (NSUInteger i=0;i<dialogue.count;i++) [island commitText:dialogue[i] microphone:i%2];
+        [island mouseEntered:NSEvent.new];
+        NSCAssert(NSHeight(compactPanel.frame)==island.menuHeight+36,@"Hover adds two lines");
+        snap(island,@"build/hover.png");
+        [island toggleHistory];
+        [island mouseExited:NSEvent.new];
+        NSCAssert(NSHeight(compactPanel.frame)==island.menuHeight+96,@"Pin six extra lines");
+        snap(island,@"build/dialogue.png");
+        NSScrollView *recent=[island valueForKey:@"scroll"];
+        NSCAssert(NSMinY(recent.contentView.bounds)>0,@"Review follows the tail");
+        [recent.contentView scrollToPoint:NSMakePoint(0,20)];
+        [island updateText:@"Test live update" microphone:YES];
+        NSCAssert(NSMinY(recent.contentView.bounds)==20,@"Review stays scrolled up");
+        [island toggleHistory];
+        NSCAssert(NSHeight(compactPanel.frame)==island.menuHeight,@"Return to compact");
+        [island updateText:@"I’ll send Maya the release notes." microphone:YES];
+        for (NSUInteger j=0;j<250;j++) {
+            CGFloat width=80+(j*7)%410, right=j%69;
+            [island fitLeft:width right:right];
+            NSCAssert(NSWidth(compactPanel.frame)<=width+island.cameraWidth+right &&
+                      NSMinY(compactPanel.frame)>=island.topEdge-island.menuHeight,@"Fit without stealing tabs or menus");
+        }
+        [island fitLeft:160 right:64];
+        snap(island,@"build/narrow.png");
+        [island fitLeft:420 right:68];
         [island mouseDown:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:1 clickCount:1 pressure:1]];
         [compactPanel resignKeyWindow];
         NSCAssert(island.expanded,@"Background and focus changes leave dashboard open");

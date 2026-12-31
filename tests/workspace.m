@@ -1,6 +1,7 @@
 #import "History.m"
 #import "Dictionary.m"
 #import "../mac/Workspace.m"
+static NSDictionary *appendWords(NSString *text,BOOL mic,double stamp) { return appendTurn(text,mic,stamp,0); }
 NSString *selectedModel(void) { return nil; }
 void connectCleanupMenu(NSPopUpButton *menu) { [menu addItemWithTitle:@"Light · No model"]; }
 int main(void) {
@@ -110,6 +111,38 @@ int main(void) {
         [test.track selectItemAtIndex:1];
         [test filterRows];
         NSCAssert(test.ranges.count==3,@"Filter both topics by input");
+        [test goLatest];
+        test.all.state=NSControlStateValueOff;
+        NSNumber *key=@(now-95);
+        test.rows=NSMutableArray.array;
+        [test filterRows];
+        for (NSUInteger j=0;j<200;j++) {
+            [test receive:@{@"t":@(now-95+j*.4),@"mic":@(j%2),@"text":@"Testing live follow.",@"chapter":key}];
+        }
+        NSCAssert(test.ranges.count==200 && [test atEnd],@"Long sessions keep following");
+        [test draft:@"Partial preview" mic:YES];
+        NSCAssert(!test.drafts[1].hidden && ![test.body.string containsString:@"Partial preview"] && test.rows.count==200,@"Draft outside history");
+        [test draft:nil mic:YES];
+        NSCAssert(test.drafts[1].hidden,@"Draft removal");
+        [test.logView.contentView scrollToPoint:NSZeroPoint];
+        [test receive:@{@"t":@(now-8),@"turn":@17,@"mic":@NO,@"text":@"How did he know?",@"chapter":key}];
+        [test receive:@{@"t":@(now-6),@"turn":@17,@"mic":@NO,@"text":@"How did he see?",@"chapter":key}];
+        NSCAssert([test.body.string containsString:@"How did he know? How did he see?"] && ![test atEnd],@"Single heading for a turn, preserve scrollback");
+        [test receive:@{@"t":@(now-4),@"turn":@18,@"mic":@NO,@"text":@"A pause.",@"chapter":key}];
+        NSCAssert(![test.body.string containsString:@"see? A pause."] && [[test.body.string substringWithRange:[test.ranges.lastObject rangeValue]] isEqual:@"A pause."],@"Silence creates heading, edit ranges survive");
+        [test goLatest];
+        NSCAssert([test atEnd],@"Resume following");
+        SpeechTurn turn={0};
+        float sound[]={.1f,.1f}, quiet[]={.0001f,.0001f};
+        observeTurn(&turn,sound,2,1000); observeTurn(&turn,sound,2,2200);
+        observeTurn(&turn,quiet,2,3500);
+        NSCAssert(turn.start==1000 && turn.last==2200,@"Quiet noise does not extend speech");
+        observeTurn(&turn,sound,2,4000);
+        NSCAssert(turn.start==4000,@"Real pause splits the turn");
+        test.eventsLabel=[NSTextField labelWithString:@""];
+        [NSNotificationCenter.defaultCenter addObserver:test selector:@selector(updateActivity:) name:@"GlanceActivity" object:nil];
+        noteActivity(@"Testing events");
+        NSCAssert([test.eventsLabel.stringValue containsString:@"Testing events"],@"Activity updates in place");
         [test windowWillClose:[NSNotification notificationWithName:NSWindowWillCloseNotification object:test.window]];
         NSCAssert(!test.rows && !test.body.string.length && !test.cards.subviews.count,@"Clear hidden speech");
         NSCAssert(replaceRow(rows[1],@"Thursday is fine."),@"Archive edit");

@@ -46,7 +46,7 @@ test: check all
 	bash tests/smoke.sh
 
 test-overlay: all
-	clang -Wall -Werror -fobjc-arc -DGLANCE_TEST -framework AVFoundation -Imac tests/overlay.m mac/History.m mac/Workspace.m -lsqlite3 -framework Security mac/Dictionary.m mac/LocalModel.m mac/Languages.m -lz -framework ApplicationServices -framework AppKit -framework Carbon -framework QuartzCore -framework CoreGraphics -o build/overlay-test
+	clang -Wall -Werror -fobjc-arc -DGLANCE_TEST -framework AVFoundation -Imac tests/overlay.m mac/Insertion.m mac/History.m mac/Workspace.m -lsqlite3 -framework Security mac/Dictionary.m mac/LocalModel.m mac/Languages.m -lz -framework ApplicationServices -framework AppKit -framework Carbon -framework QuartzCore -framework CoreGraphics -o build/overlay-test
 	build/overlay-test
 
 test-site:
@@ -67,3 +67,17 @@ test-workspace:
 	mkdir -p build
 	clang -Wall -Werror -fobjc-arc -Imac tests/workspace.m mac/LocalModel.m -lsqlite3 -framework Security -framework AppKit -framework QuartzCore -o build/workspace-test
 	build/workspace-test
+
+.PHONY: test-insert
+test-insert:
+	mkdir -p build/editor-profile
+	clang -Wall -Werror -fobjc-arc -Imac tests/insert.m mac/Insertion.m -framework AppKit -framework ApplicationServices -o build/insert-test
+	swift tests/native-editor.swift
+	"$(ELECTRON)" tests/editor.cjs
+
+# Opt-in only. Opens the default mic and the system process tap briefly.
+.PHONY: test-voice
+test-voice:
+	mkdir -p build
+	clang -Wall -Werror -fobjc-arc -Imac tests/voice.m -framework AVFoundation -framework AVFAudio -framework CoreAudio -framework AppKit -o build/voice-test
+	build/voice-test $(VOICE_ARGS)
