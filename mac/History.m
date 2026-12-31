@@ -149,19 +149,21 @@ void forgetSession(void) {
     });
 }
 
-static void appendWords(NSString *words, BOOL mic, double t) {
-    if (mode==1 || failed) return;
+static NSDictionary *appendWords(NSString *words, BOOL mic, double t) {
+    if (mode==1 || failed) return nil;
     if (!chapter || t-lastEntry >= 180 || t<lastEntry) chapter = t;
     lastEntry = t;
     NSDictionary *row = @{@"t":@(t),@"chapter":@(chapter),@"mic":@(mic),@"text":words};
     if (mode==2) {
-        if (!saveRow(row)) reportFailure();
+        if (!saveRow(row)) { reportFailure(); return nil; }
     } else [session addObject:row];
+    return row;
 }
 void recordWords(NSString *words, BOOL mic) {
     if (!words.length) return;
     double t = NSDate.date.timeIntervalSince1970;
-    dispatch_async(storage(),^{ @autoreleasepool { appendWords(words,mic,t); } });
+    dispatch_async(storage(),^{ @autoreleasepool { NSDictionary *row = appendWords(words,mic,t);
+        if (row) dispatch_async(dispatch_get_main_queue(),^{ historyAppended(row); }); } });
 }
 static NSArray *readRows(double now, BOOL *invalid) {
     NSMutableArray *rows = NSMutableArray.array;

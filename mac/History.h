@@ -13,3 +13,4 @@ void loadHistory(void (^done)(NSArray *rows, NSString *warning));
 void eraseHistory(void (^done)(BOOL));
 void flushHistory(void);
 void historyChanged(void);
+void historyAppended(NSDictionary *row);

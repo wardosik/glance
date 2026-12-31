@@ -1,6 +1,8 @@
 #import "Glance.h"
 #import <fcntl.h>
 #import "History.h"
+#import "Topics.h"
+#import <QuartzCore/QuartzCore.h>
 
 static NSString *clockLabel(NSNumber *stamp) {
     static NSDateFormatter *clock;
@@ -16,13 +18,13 @@ static NSArray *chapters(NSArray *rows, NSString *query, NSInteger track, double
     NSMutableArray *current = nil;
     NSNumber *key = nil;
     for (NSDictionary *row in rows) {
-        if ([row[@"t"] doubleValue]<since || (track && [row[@"mic"] boolValue]!=(track==1))) continue;
-        if (![key isEqual:row[@"chapter"]]) {
+        if ([row[@"t"] doubleValue]<since) continue;
+        if (![key isEqual:row[@"chapter"]] || (current.count && topicBoundary(row[@"text"], [row[@"t"] doubleValue]-[current.firstObject[@"t"] doubleValue]))) {
             key = row[@"chapter"];
             current = NSMutableArray.array;
             [groups addObject:current];
         }
-        [current addObject:row];
+        if (!track || [row[@"mic"] boolValue]==(track==1)) [current addObject:row];
     }
     NSMutableArray *matches = NSMutableArray.array;
     for (NSArray *group in groups.reverseObjectEnumerator) {
@@ -39,16 +41,65 @@ static NSString *agentBrief(NSString *question, NSString *excerpt) {
         question.length ? question : @"Summarize decisions and list next actions with owners and due dates if stated.",excerpt];
 }
 
+static NSColor *shade(unsigned rgb) {
+    return [NSColor colorWithSRGBRed:(rgb>>16)/255. green:((rgb>>8)&255)/255. blue:(rgb&255)/255. alpha:1];
+}
+
+@interface PointCard : NSButton
+@property NSString *kind, *stamp, *words;
+@property BOOL mic;
+@end
+@implementation PointCard {
+    NSTrackingArea *_area;
+    BOOL _over;
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_area) [self removeTrackingArea:_area];
+    _area = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingInVisibleRect|NSTrackingActiveInKeyWindow|NSTrackingMouseEnteredAndExited owner:self userInfo:nil];
+    [self addTrackingArea:_area];
+}
+- (void)mouseEntered:(NSEvent *)event { _over=YES; self.needsDisplay=YES; }
+- (void)mouseExited:(NSEvent *)event { _over=NO; self.needsDisplay=YES; }
+- (void)drawRect:(NSRect)dirty {
+    NSRect r = NSInsetRect(self.bounds,.5,.5);
+    NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:r xRadius:13 yRadius:13];
+    [shade(self.highlighted ? 0x303040 : _over ? 0x25252f : 0x1d1d25) setFill]; [shape fill];
+    [shade(_over ? 0x666078 : 0x2c2c36) setStroke]; [shape stroke];
+    BOOL action = [_kind isEqual:@"Next step"], question = [_kind isEqual:@"Question"], decision = [_kind isEqual:@"Decision"];
+    NSColor *tint = shade(action ? 0x73e5c3 : question ? 0xeac283 : decision ? 0xa0c9ff : 0xb7adff);
+    NSString *icon = action ? @"checkmark.circle" : question ? @"questionmark.circle" : decision ? @"flag.fill" : @"sparkle";
+    NSImage *im = [NSImage imageWithSystemSymbolName:icon accessibilityDescription:nil];
+    [[im imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[tint]]]
+        drawInRect:NSMakeRect(15,NSHeight(r)-27,15,15)];
+    [_kind drawAtPoint:NSMakePoint(36,NSHeight(r)-27) withAttributes:@{NSForegroundColorAttributeName:tint,
+        NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightSemibold]}];
+    [(_mic ? @"Mic" : @"System") drawAtPoint:NSMakePoint(NSWidth(r)-157,NSHeight(r)-27) withAttributes:@{
+        NSForegroundColorAttributeName:shade(_mic ? 0x73e5c3 : 0xb7adff), NSFontAttributeName:[NSFont systemFontOfSize:11 weight:NSFontWeightMedium]}];
+    [[_stamp stringByAppendingString:@"   ↗"] drawAtPoint:NSMakePoint(NSWidth(r)-104,NSHeight(r)-27)
+        withAttributes:@{NSForegroundColorAttributeName:shade(0xababbc),NSFontAttributeName:[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightMedium]}];
+    [_words drawWithRect:NSMakeRect(15,9,NSWidth(r)-30,NSHeight(r)-42)
+        options:NSStringDrawingUsesLineFragmentOrigin|NSStringDrawingTruncatesLastVisibleLine
+        attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:15],NSForegroundColorAttributeName:shade(0xeeeef5)} context:nil];
+}
+@end
+
 @interface Workspace : NSWindowController <NSTableViewDataSource,NSTableViewDelegate,NSWindowDelegate,NSSearchFieldDelegate>
 @property NSTableView *list;
 @property NSTextView *body;
-@property NSTextField *status,*heading,*prompt,*chapterCount;
+@property NSTextField *status,*heading,*prompt,*chapterCount,*metadata;
 @property NSSearchField *query;
 @property NSPopUpButton *track,*time;
-@property NSArray *rows,*groups;
-@property NSButton *ask,*brief,*shortcut;
+@property NSMutableArray *rows;
+@property NSArray *groups;
+@property NSMutableArray *ranges;
+@property NSButton *ask,*brief,*shortcut,*latest,*all;
+@property NSSegmentedControl *tabs;
+@property NSView *cards;
+@property NSScrollView *logView;
 @property NSURLSessionDataTask *job;
 @property NSInteger generation;
+@property BOOL rebuilding, follow;
 @end
 static Workspace *workspace;
 
@@ -57,60 +108,79 @@ static Workspace *workspace;
     NSTextField *v = [NSTextField labelWithString:title];
     v.frame = frame;
     v.font = [NSFont systemFontOfSize:size weight:NSFontWeightSemibold];
-    v.textColor = size<13 ? NSColor.secondaryLabelColor : NSColor.labelColor;
+    v.textColor = shade(size<13 ? 0x9999ac : 0xf0eff6);
     v.lineBreakMode = NSLineBreakByTruncatingTail;
     [self.window.contentView addSubview:v];
     return v;
 }
 - (NSButton *)button:(NSString *)name x:(CGFloat)x y:(CGFloat)y width:(CGFloat)width action:(SEL)sel {
     NSButton *b = [NSButton buttonWithTitle:name target:self action:sel];
-    b.frame = NSMakeRect(x,y,width,32);
+    b.frame = NSMakeRect(x,y,width,30);
+    b.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
     [self.window.contentView addSubview:b];
     return b;
 }
 - (NSPopUpButton *)filter:(NSArray *)titles x:(CGFloat)x width:(CGFloat)w {
-    NSPopUpButton *b = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(x,480,w,30)];
+    NSPopUpButton *b = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(x,498,w,29)];
     [b addItemsWithTitles:titles];
+    b.font = [NSFont systemFontOfSize:12];
     b.target = self;
     b.action = @selector(filterRows);
     [self.window.contentView addSubview:b];
     return b;
 }
 - (instancetype)init {
-    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,838,580)
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,908,638)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable
         backing:NSBackingStoreBuffered defer:NO];
     if (!(self=[super initWithWindow:w])) return nil;
     w.delegate = self;
-    w.title = @"Glance  ·  Workspace";
+    w.title = @"Glance";
     w.releasedWhenClosed = NO;
     w.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    w.backgroundColor = [NSColor colorWithSRGBRed:.075 green:.076 blue:.092 alpha:1];
+    w.backgroundColor = shade(0x121217);
     w.contentView.wantsLayer = YES;
     w.contentView.layer.backgroundColor = w.backgroundColor.CGColor;
     [w center];
-    [self label:@"Conversation history" at:NSMakeRect(20,533,280,28) size:21];
-    [self button:@"Activity" x:367 y:530 width:100 action:@selector(activity)];
-    [self button:@"New chapter" x:476 y:530 width:125 action:@selector(mark)];
-    [self button:@"Refresh" x:605 y:530 width:90 action:@selector(reload)];
-    [self button:@"Delete history…" x:698 y:530 width:125 action:@selector(erase)];
-    _query = [[NSSearchField alloc] initWithFrame:NSMakeRect(20,481,424,28)];
-    _query.placeholderString = @"Search words or time, e.g. 14:30";
+    NSView *side = [[NSView alloc] initWithFrame:NSMakeRect(0,0,270,638)];
+    side.wantsLayer=YES;
+    side.layer.backgroundColor=shade(0x191920).CGColor;
+    [w.contentView addSubview:side];
+    NSImageView *brand = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"waveform" accessibilityDescription:nil]];
+    brand.contentTintColor = shade(0x75edc8);
+    brand.imageScaling = NSImageScaleProportionallyUpOrDown;
+    brand.frame = NSMakeRect(20,585,28,28);
+    [w.contentView addSubview:brand];
+    [self label:@"Glance" at:NSMakeRect(56,586,172,27) size:21];
+    _query = [[NSSearchField alloc] initWithFrame:NSMakeRect(17,538,237,30)];
+    _query.placeholderString = @"Search words or time";
     _query.delegate = self;
     _query.recentsAutosaveName = nil;
     [w.contentView addSubview:_query];
-    _track = [self filter:@[@"All inputs",@"Microphone",@"System audio"] x:453 width:175];
-    _time = [self filter:@[@"Last 24 hours",@"Last 3 hours",@"Last hour"] x:636 width:185];
-    _chapterCount = [self label:@"CHAPTERS" at:NSMakeRect(20,442,246,18) size:11];
-    _heading = [self label:@"" at:NSMakeRect(294,440,520,24) size:15];
-
-    NSScrollView *left = [[NSScrollView alloc] initWithFrame:NSMakeRect(15,106,264,322)];
+    _track = [self filter:@[@"All inputs",@"Microphone",@"System audio"] x:15 width:122];
+    _time = [self filter:@[@"24 hours",@"3 hours",@"1 hour"] x:139 width:117];
+    _chapterCount = [self label:@"TOPICS" at:NSMakeRect(20,456,219,17) size:11];
+    _tabs = [NSSegmentedControl segmentedControlWithLabels:@[@"Topics",@"Transcript"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(changeTab)];
+    _tabs.frame = NSMakeRect(290,581,218,34);
+    _tabs.selectedSegment = 0;
+    _tabs.selectedSegmentBezelColor = shade(0x615695);
+    [w.contentView addSubview:_tabs];
+    _all = [NSButton checkboxWithTitle:@"All topics" target:self action:@selector(changeTab)];
+    _all.frame = NSMakeRect(527,585,116,23);
+    _all.hidden = YES;
+    [w.contentView addSubview:_all];
+    _latest = [self button:@"↓  Latest" x:656 y:582 width:96 action:@selector(goLatest)];
+    [self button:@"＋ New chapter" x:758 y:582 width:130 action:@selector(mark)];
+    _heading = [self label:@"" at:NSMakeRect(294,523,590,34) size:23];
+    _metadata = [self label:@"" at:NSMakeRect(294,497,590,19) size:12];
+    NSScrollView *left = [[NSScrollView alloc] initWithFrame:NSMakeRect(10,68,250,377)];
     _list = [NSTableView new];
     [_list addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"Chapter"]];
-    _list.tableColumns.firstObject.width = 253;
+    _list.tableColumns.firstObject.width = 245;
     _list.headerView = nil;
-    _list.rowHeight = 58;
-    _list.style = NSTableViewStyleSourceList;
+    _list.rowHeight = 64;
+    _list.style = NSTableViewStylePlain;
+    _list.selectionHighlightStyle = NSTableViewSelectionHighlightStyleNone;
     _list.backgroundColor = NSColor.clearColor;
     _list.delegate = self;
     _list.dataSource = self;
@@ -118,25 +188,32 @@ static Workspace *workspace;
     left.hasVerticalScroller = YES;
     left.drawsBackground = NO;
     [w.contentView addSubview:left];
-    NSScrollView *right = [NSTextView scrollableTextView];
-    right.frame = NSMakeRect(291,106,527,322);
-    _body = right.documentView;
+    [self button:@"Activity" x:14 y:21 width:95 action:@selector(activity)];
+    [self button:@"Delete history…" x:114 y:21 width:142 action:@selector(erase)];
+    _logView = [NSTextView scrollableTextView];
+    _logView.frame = NSMakeRect(294,110,590,370);
+    _body = _logView.documentView;
     _body.editable = NO;
-    _body.textContainerInset = NSMakeSize(11,11);
-    _body.backgroundColor = [NSColor colorWithWhite:.115 alpha:1];
-    right.wantsLayer = YES;
-    right.layer.cornerRadius = 13;
-    right.layer.masksToBounds = YES;
-    [w.contentView addSubview:right];
-    _prompt = [[NSTextField alloc] initWithFrame:NSMakeRect(20,57,394,28)];
-    _prompt.placeholderString = @"What did we decide? What do I need to do?";
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(selectionChanged:)
+        name:NSTextViewDidChangeSelectionNotification object:_body];
+    _body.textContainerInset = NSMakeSize(16,14);
+    _body.backgroundColor = shade(0x1b1b22);
+    _logView.wantsLayer = YES;
+    _logView.layer.cornerRadius = 13;
+    _logView.layer.masksToBounds = YES;
+    [w.contentView addSubview:_logView];
+    _cards = [[NSView alloc] initWithFrame:_logView.frame];
+    [w.contentView addSubview:_cards];
+    _prompt = [[NSTextField alloc] initWithFrame:NSMakeRect(294,57,256,29)];
+    _prompt.placeholderString = @"Ask about this topic…";
     _prompt.automaticTextCompletionEnabled = NO;
     [w.contentView addSubview:_prompt];
-    _ask = [self button:@"Ask Ollama" x:420 y:55 width:110 action:@selector(askLocal)];
-    _brief = [self button:@"Copy agent brief" x:531 y:55 width:144 action:@selector(copyBrief)];
-    _shortcut = [self button:@"Run shortcut…" x:675 y:55 width:147 action:@selector(runShortcut)];
-    _status = [self label:@"" at:NSMakeRect(20,16,805,24) size:12];
-    _status.textColor = NSColor.systemMintColor;
+    _ask = [self button:@"Ask Ollama" x:557 y:56 width:100 action:@selector(askLocal)];
+    _brief = [self button:@"Copy brief" x:660 y:56 width:100 action:@selector(copyBrief)];
+    _shortcut = [self button:@"Run shortcut…" x:762 y:56 width:126 action:@selector(runShortcut)];
+    _status = [self label:@"" at:NSMakeRect(294,17,592,23) size:11];
+    _status.textColor = shade(0x82d5bd);
+    _follow = YES;
     return self;
 }
 - (void)activity {
@@ -153,68 +230,234 @@ static Workspace *workspace;
 - (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)i {
     NSArray *group = _groups[i];
     NSDictionary *first = group.firstObject;
-    NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0,0,242,58)];
-    NSTextField *title = [NSTextField labelWithString:first[@"text"]];
-    title.frame = NSMakeRect(9,29,219,19);
+    NSTableCellView *cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0,0,245,64)];
+    cell.wantsLayer = YES;
+    cell.layer.cornerRadius = 11;
+    BOOL selected = _list.selectedRow == i;
+    cell.layer.backgroundColor = selected ? shade(0x323044).CGColor : NSColor.clearColor.CGColor;
+    NSTextField *title = [NSTextField labelWithString:topicTitle(group)];
+    title.frame = NSMakeRect(11,33,220,19);
     title.lineBreakMode = NSLineBreakByTruncatingTail;
     title.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    title.textColor = shade(selected ? 0xd6ceff : 0xdfdfe9);
     [cell addSubview:title];
-    NSString *when = [NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:[first[@"t"] doubleValue]]
-        dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];
-    NSTextField *meta = [NSTextField labelWithString:[NSString stringWithFormat:@"%@   ·   %lu lines",when,(unsigned long)group.count]];
-    meta.frame = NSMakeRect(9,9,226,16);
+    NSDate *date = [NSDate dateWithTimeIntervalSince1970:[first[@"t"] doubleValue]];
+    NSString *when = [NSCalendar.currentCalendar isDateInToday:date] ? @"Today" : @"Yesterday";
+    NSTextField *meta = [NSTextField labelWithString:[NSString stringWithFormat:@"%@  %@   ·   %lu %@",when,
+        [clockLabel(first[@"t"]) substringToIndex:5],(unsigned long)group.count,group.count==1 ? @"line" : @"lines"]];
+    meta.frame = NSMakeRect(11,12,220,16);
     meta.font = [NSFont systemFontOfSize:11];
-    meta.textColor = NSColor.secondaryLabelColor;
+    meta.textColor = shade(0xaaa9bc);
     [cell addSubview:meta];
     return cell;
 }
+- (BOOL)timeline { return _tabs.selectedSegment==1 && _all.state==NSControlStateValueOn; }
+- (void)selectionChanged:(NSNotification *)note {
+    BOOL enabled = self.selection.count && (!self.timeline || _body.selectedRange.length);
+    _brief.enabled = _shortcut.enabled = enabled;
+    _ask.enabled = enabled && !_job;
+}
 - (void)controlTextDidChange:(NSNotification *)note { [self filterRows]; }
 - (void)filterRows {
+    _follow = YES;
+    [self regroup:NO];
+}
+- (NSArray *)selection {
+    NSInteger i = _list.selectedRow;
+    return i>=0 && i<_groups.count ? _groups[i] : nil;
+}
+- (void)regroup:(BOOL)incremental {
     int hours[] = {24,3,1};
     double since = NSDate.date.timeIntervalSince1970-hours[_time.indexOfSelectedItem]*3600;
+    NSArray *before = self.selection;
+    BOOL pinned = !_follow || _query.stringValue.length || _body.selectedRange.length || _job;
+    NSPoint origin = _logView.contentView.bounds.origin;
+    if (!_logView.hidden && NSMaxY(_logView.contentView.bounds)+18<NSHeight(_body.frame)) pinned=YES;
+    _rebuilding = YES;
     _groups = chapters(_rows,_query.stringValue,_track.indexOfSelectedItem,since);
-    _chapterCount.stringValue = [NSString stringWithFormat:@"CHAPTERS    %lu",(unsigned long)_groups.count];
+    NSInteger index = 0;
+    if (incremental && pinned && before.count) {
+        for (NSUInteger i=0;i<_groups.count;i++)
+            if ([_groups[i] containsObject:before.firstObject]) { index=i; break; }
+    }
+    _chapterCount.stringValue = [NSString stringWithFormat:@"TOPICS     %lu",(unsigned long)_groups.count];
     [_list reloadData];
-    if (_groups.count) [_list selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+    if (_groups.count) [_list selectRowIndexes:[NSIndexSet indexSetWithIndex:index] byExtendingSelection:NO];
+    _rebuilding = NO;
+    NSArray *after = self.selection;
+    if (incremental && !self.timeline && [after isEqual:before]) return;
+    BOOL same = incremental && before.count && ([before.firstObject isEqual:after.firstObject] || self.timeline);
+    NSRange selection = _body.selectedRange;
+    NSString *excerpt = selection.length ? [_body.string substringWithRange:selection] : nil;
+    [self renderChapter];
+    if (same && pinned && !_logView.hidden) {
+        if (excerpt && NSMaxRange(selection)<=_body.string.length && [[_body.string substringWithRange:selection] isEqual:excerpt]) [_body setSelectedRange:selection];
+        [_logView.contentView scrollToPoint:origin];
+        [_logView reflectScrolledClipView:_logView.contentView];
+    }
+}
+- (void)tableViewSelectionDidChange:(NSNotification *)note {
+    if (_rebuilding) return;
+    _all.state = NSControlStateValueOff;
+    _follow = _list.selectedRow==0;
     [self renderChapter];
 }
-- (void)tableViewSelectionDidChange:(NSNotification *)note { [self renderChapter]; }
-- (void)renderChapter {
-    [_job cancel];
-    _job = nil;
-    NSInteger index = _list.selectedRow;
-    NSArray *rows = index>=0 && index<_groups.count ? _groups[index] : nil;
-    _shortcut.enabled = _brief.enabled = _ask.enabled = rows.count>0;
-    _heading.stringValue = rows.count ? [NSString stringWithFormat:@"%@   –   %@",clockLabel(rows.firstObject[@"t"]),clockLabel(rows.lastObject[@"t"])] : @"No matching speech";
-    NSMutableAttributedString *result = NSMutableAttributedString.new;
-    if (!rows.count) {
-        _body.string = _rows.count ? @"Try a different time range, input or keyword." :
-            @"Start captions to collect a session. Choose Encrypted · 24 hours before recording to search across sessions. Rolling text stays out of this workspace.";
-        _body.font = [NSFont systemFontOfSize:14];
-        _body.textColor = NSColor.secondaryLabelColor;
+- (void)changeTab {
+    [self renderChapter];
+    if (!NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        CATransition *fade = [CATransition animation];
+        fade.duration = .18;
+        fade.type = kCATransitionFade;
+        [self.window.contentView.layer addAnimation:fade forKey:@"tab"];
+    }
+}
+- (void)goLatest {
+    _query.stringValue = @"";
+    [_time selectItemAtIndex:0];
+    [_track selectItemAtIndex:0];
+    _tabs.selectedSegment = 1;
+    [self filterRows];
+    if (_groups.count) [_list scrollRowToVisible:0];
+}
+- (void)jumpToPoint:(NSButton *)sender {
+    _tabs.selectedSegment = 1;
+    _all.state = NSControlStateValueOff;
+    _follow = NO;
+    [self changeTab];
+    if (sender.tag<0 || sender.tag>=_ranges.count) return;
+    NSRange range = [_ranges[sender.tag] rangeValue];
+    [_body scrollRangeToVisible:range];
+    [_body showFindIndicatorForRange:range];
+}
+- (BOOL)appendLine:(NSDictionary *)row to:(NSMutableAttributedString *)result ranges:(NSMutableArray *)ranges {
+    BOOL mic = [row[@"mic"] boolValue];
+    NSString *stamp = clockLabel(row[@"t"]);
+    NSString *meta = [NSString stringWithFormat:@"%@     %@\n",stamp,mic ? @"MICROPHONE" : @"SYSTEM AUDIO"];
+    BOOL found = _query.stringValue.length && ([row[@"text"] localizedStandardContainsString:_query.stringValue] ||
+                [stamp containsString:_query.stringValue]);
+    [result appendAttributedString:[[NSAttributedString alloc] initWithString:meta attributes:@{
+        NSFontAttributeName:[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightSemibold],
+        NSForegroundColorAttributeName:shade(mic ? 0x74e7c4 : 0xbdb2ff)}]];
+    NSString *words = row[@"text"];
+    [ranges addObject:[NSValue valueWithRange:NSMakeRange(result.length,words.length)]];
+    NSMutableParagraphStyle *spacing = NSMutableParagraphStyle.new;
+    spacing.paragraphSpacingBefore=4;
+    spacing.paragraphSpacing=14;
+    [result appendAttributedString:[[NSAttributedString alloc] initWithString:[words stringByAppendingString:@"\n"]
+        attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:15],NSParagraphStyleAttributeName:spacing,
+        NSForegroundColorAttributeName:shade(found ? 0xffd69d : 0xededf6)}]];
+    return found;
+}
+- (void)receive:(NSDictionary *)row {
+    NSArray *latest = _groups.firstObject;
+    [_rows addObject:row];
+    double now = [row[@"t"] doubleValue];
+    if (!latest.count || _query.stringValue.length || _track.indexOfSelectedItem || _time.indexOfSelectedItem ||
+        now-[_rows.firstObject[@"t"] doubleValue]>=86400 ||
+        ![row[@"chapter"] isEqual:latest.firstObject[@"chapter"]] ||
+        topicBoundary(row[@"text"],now-[latest.firstObject[@"t"] doubleValue])) {
+        [self regroup:YES];
         return;
     }
-    NSUInteger firstMatch = NSNotFound;
-    for (NSDictionary *row in rows) {
-        if (firstMatch==NSNotFound && _query.stringValue.length &&
-            ([row[@"text"] localizedStandardContainsString:_query.stringValue] ||
-             [clockLabel(row[@"t"]) containsString:_query.stringValue])) firstMatch = result.length;
-        BOOL mic = [row[@"mic"] boolValue];
-        NSString *meta = [NSString stringWithFormat:@"%@   %@\n",clockLabel(row[@"t"]),mic ? @"MIC" : @"SYSTEM"];
-        [result appendAttributedString:[[NSAttributedString alloc] initWithString:meta attributes:@{
-            NSFontAttributeName:[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightMedium],
-            NSForegroundColorAttributeName:mic ? NSColor.systemMintColor : [NSColor colorWithSRGBRed:.74 green:.71 blue:1 alpha:1]}]];
-        NSString *words = row[@"text"];
-        BOOL match = _query.stringValue.length && [words localizedStandardContainsString:_query.stringValue];
-        [result appendAttributedString:[[NSAttributedString alloc] initWithString:[words stringByAppendingString:@"\n\n"]
-            attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:15],NSForegroundColorAttributeName:match ? NSColor.systemYellowColor : NSColor.labelColor}]];
+    // Only the head of the topic list changes on the common path.
+    [(NSMutableArray *)latest addObject:row];
+    [_list reloadDataForRowIndexes:[NSIndexSet indexSetWithIndex:0] columnIndexes:[NSIndexSet indexSetWithIndex:0]];
+    if (!self.timeline && _list.selectedRow!=0) return;
+    if (!_cards.hidden) { [self renderChapter]; return; }
+    BOOL follow = _follow && !_body.selectedRange.length && NSMaxY(_logView.contentView.bounds)+18>=NSHeight(_body.frame);
+    [self appendLine:row to:_body.textStorage ranges:_ranges];
+    if (follow) [_body scrollRangeToVisible:[_ranges.lastObject rangeValue]];
+    NSDictionary *first = self.timeline ? [_groups.lastObject firstObject] : latest.firstObject;
+    _metadata.stringValue = [NSString stringWithFormat:@"%@   –   %@      ·      %lu lines      ·      Select text to share an excerpt",
+        clockLabel(first[@"t"]),clockLabel(row[@"t"]),(unsigned long)_ranges.count];
+}
+- (void)renderChapter {
+    _all.hidden = _tabs.selectedSegment!=1;
+    NSArray *rows = self.selection;
+    NSMutableIndexSet *starts = NSMutableIndexSet.indexSet;
+    if (self.timeline) {
+        NSMutableArray *timeline = NSMutableArray.array;
+        for (NSArray *group in _groups.reverseObjectEnumerator) {
+            [starts addIndex:timeline.count];
+            [timeline addObjectsFromArray:group];
+        }
+        rows = timeline;
     }
+    _shortcut.enabled = _brief.enabled = rows.count>0;
+    _ask.enabled = rows.count>0 && !_job;
+    _latest.enabled = _rows.count>0;
+    _cards.subviews = @[];
+    _cards.hidden = _tabs.selectedSegment==1 || !rows.count;
+    _logView.hidden = !_cards.hidden;
+    NSRange visible = [_list rowsInRect:_list.visibleRect];
+    for (NSUInteger i=visible.location;i<NSMaxRange(visible) && i<_groups.count;i++) {
+        NSView *view = [_list viewAtColumn:0 row:i makeIfNecessary:NO];
+        if (view) view.layer.backgroundColor = (_list.selectedRow==i ? shade(0x323044) : NSColor.clearColor).CGColor;
+    }
+    if (!rows.count) {
+        _heading.stringValue = _rows.count ? @"No matching speech" : @"Your conversations";
+        _metadata.stringValue = _rows.count ? @"Try a different time range, input or keyword." : @"On this Mac   ·   No audio files";
+        _body.string = _rows.count ? @"Search by a word or a time like 14:30." : historyMode()==1 ?
+            @"Rolling mode keeps recent words available for insertion only. Choose Session or Encrypted history before listening to see topics here." :
+            @"Start listening with ⌥⌘G. Topics appear here as phrases finish.\n\nChoose System + microphone to see both sides of a call. The transcript labels each input separately.";
+        _body.font = [NSFont systemFontOfSize:14];
+        _body.textColor = NSColor.secondaryLabelColor;
+        _ranges = nil;
+        return;
+    }
+    _heading.stringValue = self.timeline ? @"All conversations" : topicTitle(rows);
+    _metadata.stringValue = [NSString stringWithFormat:@"%@   –   %@      ·      %lu %@      ·      %@",clockLabel(rows.firstObject[@"t"]),
+        clockLabel(rows.lastObject[@"t"]),(unsigned long)rows.count,rows.count==1 ? @"line" : @"lines",
+        _cards.hidden ? @"Select text to share an excerpt" : @"Select a point to see the exact words"];
+    NSMutableAttributedString *result = NSMutableAttributedString.new;
+    NSMutableArray *ranges = NSMutableArray.array;
+    NSUInteger match = NSNotFound;
+    for (NSDictionary *row in rows) {
+        if ([starts containsIndex:ranges.count]) {
+            NSString *day = [NSCalendar.currentCalendar isDateInToday:[NSDate dateWithTimeIntervalSince1970:[row[@"t"] doubleValue]]] ? @"TODAY" : @"YESTERDAY";
+            NSString *divider = [NSString stringWithFormat:@"%@    ·    %@\n\n",day,topicTitle(@[row])];
+            [result appendAttributedString:[[NSAttributedString alloc] initWithString:divider attributes:@{
+                NSFontAttributeName:[NSFont systemFontOfSize:14 weight:NSFontWeightSemibold],NSForegroundColorAttributeName:shade(0xf4f2ff)}]];
+        }
+        if ([self appendLine:row to:result ranges:ranges] && match==NSNotFound) match=ranges.count-1;
+    }
+    _ranges = ranges;
     [_body.textStorage setAttributedString:result];
     [_body setSelectedRange:NSMakeRange(0,0)];
-    [_body scrollRangeToVisible:NSMakeRange(firstMatch == NSNotFound ? 0 : firstMatch,0)];
+    [self selectionChanged:nil];
+    if (_cards.hidden) {
+        NSUInteger index = match==NSNotFound ? (_follow ? ranges.count-1 : 0) : match;
+        [_body scrollRangeToVisible:[ranges[index] rangeValue]];
+        return;
+    }
+    NSMutableArray *points = [topicPoints(rows) mutableCopy];
+    if (match!=NSNotFound && ![points containsObject:@(match)]) {
+        if (points.count==4) [points removeLastObject];
+        [points insertObject:@(match) atIndex:0];
+    }
+    CGFloat top = NSHeight(_cards.bounds);
+    for (NSNumber *n in points) {
+        NSDictionary *row = rows[n.unsignedIntegerValue];
+        CGFloat height = [row[@"text"] length]<68 ? 70 : 85;
+        top -= height;
+        PointCard *card = [[PointCard alloc] initWithFrame:NSMakeRect(0,top,590,height)];
+        card.kind = pointType(row[@"text"]);
+        card.words = row[@"text"];
+        card.stamp = clockLabel(row[@"t"]);
+        card.mic = [row[@"mic"] boolValue];
+        card.tag = n.integerValue;
+        card.target = self;
+        card.action = @selector(jumpToPoint:);
+        card.bordered = NO;
+        card.toolTip = card.words;
+        [card setAccessibilityLabel:[NSString stringWithFormat:@"%@  %@  %@",card.kind,card.stamp,card.words]];
+        [_cards addSubview:card];
+        top -= 9;
+    }
 }
 - (NSString *)context {
     NSRange selected = _body.selectedRange;
+    if (self.timeline && !selected.length) return @"";
     return selected.length ? [_body.string substringWithRange:selected] : _body.string;
 }
 - (void)copyBrief {
@@ -292,7 +535,7 @@ static Workspace *workspace;
     task = cleanSpeech(data,^(NSString *answer) {
         if (!self.job || task!=self.job) return;
         self.job = nil;
-        self.ask.enabled = YES;
+        [self selectionChanged:nil];
         self.status.stringValue = answer.length ? @"Check the answer against the timestamped transcript." : @"No answer. Check Ollama or select a shorter excerpt.";
         if (!answer.length) return;
         NSAlert *result = NSAlert.new;
@@ -311,18 +554,19 @@ static Workspace *workspace;
 }
 - (void)reload {
     NSInteger token = ++_generation;
-    _status.stringValue = @"Reading local history…";
+    if (!_rows) _status.stringValue = @"Reading local history…";
     loadHistory(^(NSArray *rows,NSString *warning) {
         if (token!=self.generation) return;
-        self.rows = rows;
-        [self filterRows];
-        self.status.stringValue = warning ?: [historyNotice() stringByAppendingString:@"    ·    Select text to limit what you share."];
+        BOOL incremental = self.rows!=nil;
+        self.rows = rows.mutableCopy;
+        [self regroup:incremental];
+        self.status.stringValue = warning ?: historyNotice();
     });
 }
 - (void)erase {
     NSAlert *a = NSAlert.new;
     a.messageText = @"Delete all workspace history?";
-    a.informativeText = @"Removes saved chapters and session entries. The live transcript and any copies or exports are separate. Stop captions to prevent new entries.";
+    a.informativeText = @"Removes saved chapters and session entries. The live transcript and any copies or exports are separate. Stop listening to prevent new entries.";
     [a addButtonWithTitle:@"Cancel"];
     [a addButtonWithTitle:@"Delete history"];
     if ([a runModal]!=NSAlertSecondButtonReturn) return;
@@ -332,7 +576,10 @@ static Workspace *workspace;
     _generation++;
     [_job cancel];
     _job = nil;
-    _rows = _groups = nil;
+    _all.state = NSControlStateValueOff;
+    _rows = nil; _groups = nil; _ranges = nil;
+    _heading.stringValue = _metadata.stringValue = @"";
+    _cards.subviews = @[];
     _body.string = _prompt.stringValue = _query.stringValue = @"";
     [_list reloadData];
 }
@@ -340,8 +587,16 @@ static Workspace *workspace;
 
 void showWorkspace(void) {
     if (!workspace) workspace = Workspace.new;
+    if (!workspace.window.visible) { workspace.tabs.selectedSegment=0; workspace.follow=YES; }
     [NSApp activate];
     [workspace showWindow:nil];
     [workspace reload];
 }
 void historyChanged(void) { if (workspace.window.visible) [workspace reload]; }
+
+void historyAppended(NSDictionary *row) {
+    if (!workspace.window.visible || !workspace.rows) return;
+    // A reload may already include this entry. Never decrypt the entire archive for each line.
+    if ([workspace.rows.lastObject isEqual:row]) return;
+    [workspace receive:row];
+}

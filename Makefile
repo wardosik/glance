@@ -65,5 +65,5 @@ clean:
 .PHONY: test-workspace
 test-workspace:
 	mkdir -p build
-	clang -Wall -Werror -fobjc-arc -Imac tests/workspace.m mac/LocalModel.m -lsqlite3 -framework Security -framework AppKit -o build/workspace-test
+	clang -Wall -Werror -fobjc-arc -Imac tests/workspace.m mac/LocalModel.m -lsqlite3 -framework Security -framework AppKit -framework QuartzCore -o build/workspace-test
 	build/workspace-test
