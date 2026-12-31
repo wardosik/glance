@@ -1,7 +1,7 @@
 <p align="center"><img width="82" alt="Glance" src="site/glance.svg"></p>
 <h1 align="center">Glance</h1>
 
-<p align="center">Live multilingual captions for system audio or your microphone.<br>Choose a spoken language and an optional translation. Both run on device.</p>
+<p align="center">Live multilingual captions for system audio, your microphone or both.<br>Choose a spoken language and an optional translation. Both run on device.</p>
 
 <p align="center"><a href="https://github.com/nirtamir2/glance/releases/latest/download/Glance.zip">Download for Mac</a> · <a href="https://glance-captions.vercel.app/#preview">Play the demo</a> · <a href="#build-from-source">Build from source</a> · <a href="https://github.com/nirtamir2/glance/issues">Report an issue</a></p>
 
@@ -9,19 +9,36 @@
 
 Glance runs in the menu bar on Apple silicon Macs with macOS 15 or later. The current source build downloads language packs as you choose them. Once downloaded, captions and translation run offline. No account or API key is required. The v0.4 release download still has the original English and Hebrew models. Build from source below for the new language choices.
 
+## Workspace and notch
+
+The upstream download above predates this branch. Build the active branch using the commands below. Save any open transcript and quit the previous copy before switching.
+
+**Start and stop.** Choose System audio, Microphone or System + microphone while stopped. Press **⌥⌘G** to start and again to stop. Recording is off at launch. System audio includes notifications. Use headphones in dual mode to avoid the microphone picking up playback. The two recognition streams share model weights but have separate audio buffers and decoding state. Input labels identify the audio source, not a verified speaker. Both tracks use the same language selection. Use capture only where everyone has agreed.
+
+**Notch.** Between phrases, a small waveform and orange indicator flank the camera. Hover to expand the source, retention notice and buttons for Workspace, New chapter and Stop. Speech opens the caption panel. New words brighten at the leading edge. Hover over a live caption for Copy, which includes recent words from both inputs. The motion respects Reduce Motion. The design draws on [the Drop Notch demo](https://x.com/0xashtonx/status/2113279725795684745) and [Hex](https://github.com/anomalyco/hex).
+
+**History.** Choose a retention policy before starting. Open **History** at the bottom of the menu or **Workspace** from the expanded notch. Press Refresh for newly committed phrases during a live session.
+
+| Mode | What stays available |
+| --- | --- |
+| Session (default) | Text stays in memory until Clear, the next successful session or quit. |
+| Rolling | Retain only the selected insertion window in memory, clear on stop and omit these words from Workspace. |
+| Encrypted | Keep finalized text and input labels in an encrypted local archive for 24 hours. The live buffer holds two minutes and clears on stop. Use Workspace for older chapters. |
+
+**Find a meeting.** The workspace groups final phrases by session and starts another chapter after three minutes without a final phrase or when you choose New chapter. Chapters are named from their first words. These boundaries are estimates, not calendar or participant detection. Search for text or local time such as `14:30`. Use Last 3 hours and Microphone to see your side of a recent conversation. Times mark recognition commits, so they can lag speech. Only the current draft can change while waiting for a commit. Simultaneous speech can interrupt the draft shown on screen.
+
+**Ask or hand off.** Choose a chapter and optionally select a smaller excerpt. Enter a question or leave it empty for decisions and next steps. Copy agent brief puts a timestamped prompt on the clipboard. Run shortcut previews the exact input before passing it to a trusted Apple Shortcut by name through standard input. The shortcut may share data or perform actions. Nothing runs automatically. No inbound server or MCP listener is needed. Ask Ollama requests confirmation before sending the excerpt and question to the chosen model. Verify any answer against the source.
+
+**Privacy.** The Activity button shows the last 12 event descriptions since launch, held in memory. Glance does not save audio files. With encrypted history enabled, Apple Security seals each entry using ECIES with AES-GCM and a private key stored in the login Keychain. The SQLite file in `~/Library/Application Support/Glance/History` contains plaintext timestamps and encrypted payloads. File sizes and timing are visible. Expired entries are pruned at launch, on archive reads and periodically while running. Changing modes leaves existing entries until expiry or Delete history. Delete history removes workspace rows. Clear removes the live transcript. Neither retracts clipboard content, text already pasted, server requests, backups or saved files. If the key becomes unavailable the app cannot recover existing entries. Screen sharing can reveal visible captions.
+
 ## Recall speech at the cursor
 
-This branch adds recent speech insertion, microphone input and optional local cleanup. The upstream release linked above predates these changes. To build this branch, use the commands below.
+- While listening press **⌥⇧V** to insert the last 30 seconds, one minute or two minutes at the cursor. In dual mode this shortcut selects only microphone text. It includes the latest draft and uses approximate phrase boundaries. It replaces selected text without pressing Return.
+- Allow Glance in **Privacy & Security → Accessibility** for direct insertion. Unsupported fields offer a manual copy of the original words.
+- **Cleanup model** starts on Verbatim. Light runs on device without any model. It tidies spacing and punctuation, with limited capitalization and contraction fixes for English. It does not alter saved text.
+- For optional model-based cleanup start a trusted local [Ollama](https://ollama.com) server, select Find Ollama models, then choose an installed model. Glance filters models marked remote or cloud. The shortcut sends only recent text to `127.0.0.1:11434` and requests immediate unload. Your server controls retention and network access. If focus changes during inference, Glance offers to copy the result.
 
-1. Choose **Audio input** while stopped. **System audio** captures other apps, including notifications. Choose **Microphone** for what you say. Glance uses one input at a time. Start captions with **⌥⌘G**.
-2. Put the cursor in an editable field. Press **⌥⇧V** (Option–Shift–V) while listening to insert the last 30 seconds, one minute or two minutes. The newest draft is included even if you paused reading. A phrase counts from its last recognition update, so the cutoff is approximate. This replaces selected text and never presses Return.
-3. Direct insertion requires macOS **Privacy & Security → Accessibility**. If the field does not support direct insertion, choose **Copy** in the dialog. Hover over the live notch for a one-click copy of the original words without cleanup.
-
-**Keep only this window** expires old phrases about once per second and clears the transcript on stop. Enable it before starting. By default the full session stays available to save. The window does not erase text already inserted, copied, saved or sent to another process.
-
-**Recognition** defaults to TinyASR Eco, which uses one inference thread and less frequent draft updates. Fast drafts uses three threads. These modes share weights. Drafts, segmentation and final wording may differ. Translation uses OPUS-MT and releases cached engines after pending translations finish when you stop or turn translation off.
-
-**Cleanup model** defaults to verbatim on every launch. To opt in, start a trusted local [Ollama](https://ollama.com) server with a language model installed, choose **Find Ollama models…**, then select a model. Glance requests the model list at `127.0.0.1:11434` and filters out entries marked as remote or cloud. Only the insert shortcut sends recent text to that server, for punctuation and spelling cleanup. Glance requests immediate unload after inference. The server controls its own retention and network access. Check the result before sending it. If the field or selection changes during generation, Glance offers to copy instead.
+**Recognition** uses full TinyASR decoding for all modes. Adaptive chooses three threads on AC and one on battery or in Low Power Mode at session start. Fast and Battery override this choice. Restart listening after switching power sources. See [measured resource use](PERFORMANCE.md).
 
 ## Quick start
 
@@ -36,13 +53,13 @@ If you see no captions, check System Settings → Privacy & Security → Screen 
 
 ### Language packs
 
-The spoken language menu offers 94 TinyASR choices including dialects and script variants. **Auto · EN + HE** detects English and Hebrew after pauses. For other languages, choose the input explicitly. Type the first letters of a language in either menu to jump to it.
+English, Simplified Chinese, Hindi, Spanish, Arabic and French are pinned first. The spoken language menu offers 94 TinyASR choices including dialects and script variants. **Auto · EN + HE** detects English and Hebrew after pauses. For other languages, choose the input explicitly. Type the first letters of a language in either menu to jump to it.
 
 Choosing a spoken language downloads its speech pack and the shared voice detector. Only Auto downloads the language detector. Selecting a translation enables it and downloads the missing OPUS-MT packs. To use only captions, turn translation off. Stop listening before changing the pair. Glance remembers the translation setting for each input.
 
 Some languages share a download. Spanish, Italian and Portuguese use the same speech pack. Translation choices depend on the input. Glance prefers direct models, and shows **Via English** when translation takes two steps. Translation quality varies, especially for low-resource languages, names, numbers and dates.
 
-The first download contacts Hugging Face for the selected model files. Audio and captions are processed on your Mac. Optional cleanup sends selected text to your Ollama server as described above. You can cancel or retry a download in the menu. Completed packs stay in `~/Library/Application Support/Glance/Models`. To reclaim space, quit Glance and remove unneeded pack folders there. Reselecting the language downloads a missing pack again.
+The first download contacts Hugging Face for the selected model files. Audio and captions are processed on your Mac. Optional AI and Shortcut handoffs share text as described above. You can cancel or retry a download in the menu. Completed packs stay in `~/Library/Application Support/Glance/Models`. To reclaim space, quit Glance and remove unneeded pack folders there. Reselecting the language downloads a missing pack again.
 
 ### Reading live captions
 
@@ -62,7 +79,7 @@ New words brighten over 120 ms. Corrections stay at full contrast. Enable **Redu
 
 ### Privacy and limitations
 
-Listening starts off. Glance keeps temporary audio buffers in memory and discards them as it processes them. By default it retains the transcript until you clear it, successfully start another session or quit. If startup fails or you cancel during **Starting…**, the previous transcript stays available. Only your preferences persist automatically. Copy sends text to the system clipboard and Save writes a file you select. The caption window can be visible during screen sharing.
+Listening starts off. Glance keeps temporary audio buffers in memory and discards them as it processes them. By default it retains the transcript until you clear it, successfully start another session or quit. If startup fails or you cancel during **Starting…**, the previous transcript stays available. Saving history across sessions requires opting in to Encrypted mode. Copy sends text to the system clipboard and Save writes a file you select. The caption window can be visible during screen sharing.
 
 This is an early version. Automatic language selection works best with distinct pauses. It can miss short turns, overlapping speakers and mid-sentence switches. Partial words and numbers may change. Translation waits for a repeated phrase or a final transcript, so it can lag behind the speaker. Expect errors with accents, jargon and names. If contributing, please use synthetic or consented samples without sensitive information.
 
@@ -73,7 +90,7 @@ Install Xcode Command Line Tools, [Blood 0.0.25](https://github.com/anomalyco/bl
 ```sh
 git clone --branch feature/notch-recall https://github.com/wardosik/glance.git
 cd glance
-make test
+make test test-overlay test-workspace
 make run
 ```
 
@@ -85,7 +102,7 @@ The first build downloads pinned engine sources and builds the native libraries.
 
 The interactive [landing page](site) plays a nine-second [Spanish conversation](site/demo.mp3) synthesized with Kokoro. The Spanish captions and English translations are scripted for the demo. The Spanish smoke test also feeds this recording to the actual recognition and translation engines. Drag the waveform or use the arrow keys to revisit a phrase. The page never accesses your microphone or system audio.
 
-Run `make test-overlay` in a graphical macOS session to check caption placement and render example panels into `build/`. Run `make test-site` with uv and Chrome installed to exercise the local demo, keyboard navigation, motion preferences and responsive layouts.
+Run `make test-workspace` for ephemeral-key archive, expiry, filtering, and chapter tests. Run `make test-overlay` in a graphical macOS session to check caption placement and render example panels into `build/`. Run `make test-site` with uv and Chrome installed to exercise the local demo, keyboard navigation, motion preferences and responsive layouts.
 
 ## License
 

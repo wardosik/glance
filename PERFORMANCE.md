@@ -1,40 +1,50 @@
-# Glance resource measurements
+# Glance workspace measurements
 
-Measured on one Apple silicon Mac (24 GiB, 12 logical CPUs). Compare the release build of upstream commit `3a83786` with this branch in Eco mode. These figures describe a short synthetic clip. They do not predict battery life or peak memory during long calls.
+One Apple silicon Mac, 24 GiB RAM, 12 logical CPUs. Measurements compare upstream `3a83786` with the workspace build. The default Adaptive setting chooses Fast on AC and Battery on battery power or in Low Power Mode when listening starts. Both use the original full decoder, including beam width 4. Battery changes thread count, without reducing draft frequency or search width.
 
-| Processing path | Upstream CPU seconds | Eco CPU seconds | Upstream peak MiB | Eco peak MiB |
-| --- | ---: | ---: | ---: | ---: |
-| English speech recognition | 2.30 | 0.88 | 138 | 125 |
-| English recognition and Hebrew translation | 3.83 | 2.26 | 299 | 287 |
+## File recognition
 
-CPU time is user plus system time across threads. In the speech-only test it fell by 62%. Eco changes the frequency and search width of draft decoding. On fast speech some words differed, even after commitment. Both builds passed the smoke tests. These are functional checks, not an accuracy evaluation.
+Three runs per case. Each cell lists **CPU seconds / elapsed seconds / peak MiB**, with medians computed independently. CPU seconds sum user and system time across threads. Peak is the physical memory footprint reported by macOS time. These tests process the file as quickly as possible. They do not measure capture latency, battery life or a steady-state live CPU percentage.
 
-An idle GUI launch of the new build measured 18.5 MiB physical footprint with no models loaded and 0.0% sampled CPU over three seconds. A temporary bundle identifier allowed this measurement while a release copy remained installed. The command-line tests above omit the GUI. The roughly 162 MiB difference between the Eco peaks shows the extra cost of the translation path on this clip, including temporary buffers. These are whole-process peaks, not exact allocations attributable to weights.
+| Input | Upstream | Fast | Battery |
+| --- | ---: | ---: | ---: |
+| English, fast speech | 2.24 / 1.09 / 132 | 2.31 / 1.14 / 140 | 1.65 / 1.68 / 139 |
+| Spanish | 1.53 / 0.69 / 87 | 1.56 / 0.71 / 97 | 0.99 / 1.02 / 89 |
+| Hebrew | 1.71 / 0.76 / 105 | 1.75 / 0.78 / 101 | 1.26 / 1.30 / 84 |
+| English + Hebrew, Auto | 2.66 / 1.22 / 183 | 2.67 / 1.22 / 181 | 1.92 / 1.95 / 168 |
+| English, 30 seconds of digital silence between repetitions | 2.49 / 1.13 / 222 | 1.66 / 0.81 / 120 | 1.11 / 1.13 / 116 |
 
-Ollama was off throughout. No general-purpose LLM runs for live captions or translation. For optional cleanup, measure the Ollama server and runner separately while inserting. Results depend on model size, context and server settings.
+Final transcripts matched upstream byte-for-byte on these five clips. That is a regression check on a small test set. It does not establish general accuracy. The Arabic smoke sample, for example, had transcription errors. A battery run took longer but used roughly 26–35% less CPU time on the first four clips. Fast stayed close to upstream throughput. Some active memory peaks increased. Exact digital zeros beyond eight seconds are skipped until a nonzero sample arrives. Real microphone noise rarely qualifies.
 
-## Disk usage
+## App and model costs
 
-The new app uses about 4.55 MiB before any downloads, compared with 10.84 MiB at the upstream commit. The new executable accounts for 3.4 MiB, including native inference code. The rest includes the icon, language catalog and licenses. Moving a model into a download saves total storage only for users who skip it.
+The GUI used 17.7 MiB physical footprint after startup and sampled at 0.0% CPU over three seconds without capture. A temporary bundle identifier isolated it from a running installation. In a separate single run on the fast English fixture, Adaptive used about 133 MiB peak for one recognizer, 132 MiB for two concurrent sessions sharing the weights, and 295 MiB with Hebrew translation enabled on one session. The paired test fed two file streams serially through the shared weights. It did not open live hardware. The second stream adds compute and its own decoder state, even though the peaks here are close. Peak figures include temporary buffers, so subtraction does not isolate exact model allocations.
 
-| Component | MiB on disk |
+No general-purpose LLM runs for transcription, OPUS translation or Light cleanup. An optional Ollama runner is a separate process and was off for the measurements. Its RAM and disk usage depend on the selected model.
+
+| On disk | MiB |
 | --- | ---: |
-| App | 4.55 |
+| Upstream source build, before downloads | 10.84 |
+| Workspace build, before downloads | 3.96 |
 | Shared voice detector | 2.11 |
 | English speech pack | 36.49 |
-| Hebrew speech pack | 40.30 |
-| Language detector for Auto | 4.24 |
-| English to Hebrew translation | 79.68 |
+| Six pinned speech packs plus shared voice detector | 243.13 |
+| Optional language detector for Auto | 4.24 |
+| Optional English to Hebrew translation | 79.68 |
 
-English alone takes about 43 MiB in total. Enabling English to Hebrew translation brings that to about 123 MiB. Auto with both speech packs and the same translation takes about 167 MiB. These totals exclude build tools, test caches and optional Ollama models.
+An English-only install uses roughly 43 MiB. All six pinned languages bring the total to about 247 MiB. The language files are shared across builds under Application Support. Totals exclude optional translations, history, build tools and the download archive. The app's largest icon is 512 physical pixels.
 
-## Reproducing the comparison
+## Reproduce
 
-Build upstream in a separate checkout and run `make test` on this branch. Use the same file and model directory for both executables. The sample was the 9.785-second Samantha fixture from `tests/smoke.sh`. These commands process it as quickly as possible with no live audio. Run each case three times and take the median CPU time and peak memory footprint from macOS time. Divide peak bytes by 1,048,576 for MiB.
+Build the upstream release binary from the commit above in a separate checkout. Run `make test test-overlay test-workspace` on this branch. Point both apps at the same test models. Use the same macOS voice and WAV for each comparison. Example commands for this branch follow.
 
 ```sh
 export GLANCE_MODEL_DIR="$PWD/build/test-models"
 app=build/Glance.app/Contents/MacOS/Glance
-/usr/bin/time -l "$app" --smoke build/fast.wav en
+GLANCE_TEST_THREADS=3 /usr/bin/time -l "$app" --smoke build/fast.wav en
+GLANCE_TEST_THREADS=1 /usr/bin/time -l "$app" --smoke build/fast.wav en
+GLANCE_TEST_PAIR=1 /usr/bin/time -l "$app" --smoke build/fast.wav en
 /usr/bin/time -l "$app" --smoke build/fast.wav en he
 ```
+
+Additional cases use `spanish.wav es`, `he.wav he` and `both.wav auto`. The Hebrew fixtures require the Carmit system voice. For the silence case concatenate the mono 16 kHz English fixture `en.wav`, 480,000 zero samples and the same fixture again in a WAV file. Compare standard output with `cmp`. The smoke CLI overrides apply only to testing.
