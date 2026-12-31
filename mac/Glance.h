@@ -10,6 +10,7 @@ typedef NS_ENUM(uint64_t, Action) {
 };
 void post(Action action, uint64_t arg, NSString *text);
 NSString *resource(NSString *relative);
+void releaseTranslations(void);
 void gc_stop(void);
 void gc_start(uint64_t lang);
 BOOL languagesReady(void);

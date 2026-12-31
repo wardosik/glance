@@ -127,7 +127,7 @@ static NSPopover *popover;
 @property MenuAction *history, *previous, *next;
 @property NSTextField *note, *summary, *translationLabel;
 @property NSSwitch *translate;
-@property NSPopUpButton *languages, *targets;
+@property NSPopUpButton *languages, *targets, *engine;
 @property LanguageDownload *download;
 @property NSTimer *progressTimer;
 @property NSString *downloadError, *menuSource, *idleNote, *idleShortcut;
@@ -219,6 +219,20 @@ static NSPopover *popover;
     _translate.action = @selector(act:);
     [_translate setAccessibilityLabel:@"Show translation"];
     [self.view addSubview:_translate];
+    // Make room between model settings and transcript controls.
+    for (NSView *row in self.view.subviews)
+        [row setFrameOrigin:NSMakePoint(row.frame.origin.x,row.frame.origin.y+39)];
+    [self.view setFrameSize:NSMakeSize(354,502)];
+    [self text:@"Recognition" frame:NSMakeRect(16,146,128,18) size:13 color:0xe1e2e9];
+    _engine = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,141,194,28)];
+    [_engine addItemsWithTitles:@[@"TinyASR · Eco", @"TinyASR · Fast drafts"]];
+    _engine.font = [NSFont systemFontOfSize:12];
+    [_engine selectItemAtIndex:[NSUserDefaults.standardUserDefaults boolForKey:@"FastDrafts"]];
+    [_engine setAccessibilityLabel:@"Recognition mode"];
+    _engine.toolTip = @"Eco uses one thread and refreshes drafts less often. Both modes use the same speech pack.";
+    _engine.target = self;
+    _engine.action = @selector(changeEngine:);
+    [self.view addSubview:_engine];
     _previous = [self button:@"" symbol:@"chevron.left" frame:NSMakeRect(18,96,36,35) action:PreviousCaption];
     _previous.toolTip = @"Previous phrase";
     [_previous setAccessibilityLabel:_previous.toolTip];
@@ -231,6 +245,9 @@ static NSPopover *popover;
     _clipButton = [self button:@"Copy" symbol:@"doc.on.doc" frame:NSMakeRect(10,12,84,30) action:CopyText];
     _save = [self button:@"Save…" symbol:@"square.and.arrow.down" frame:NSMakeRect(99,12,82,30) action:SaveText];
     _clear = [self button:@"Clear" symbol:@"trash" frame:NSMakeRect(252,12,92,30) action:Clear];
+}
+- (void)changeEngine:(NSPopUpButton *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.indexOfSelectedItem == 1 forKey:@"FastDrafts"];
 }
 - (void)fillMenu:(NSPopUpButton *)menu codes:(NSArray *)codes {
     [menu removeAllItems];
@@ -421,7 +438,7 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
     controls.history.toolTip = controls.history.active ? @"Jump to the newest words." :
         @"Pause the words while Glance keeps listening. Tap the shortcut to toggle or hold for a quick pause.";
     controls.history.needsDisplay = YES;
-    controls.sample.enabled = !live && !starting;
+    controls.engine.enabled = controls.sample.enabled = !live && !starting;
     for (LayoutChoice *b in controls.placements) {
         b.state = b.location == pos;
         [b setAccessibilityValue:@(b.state)];

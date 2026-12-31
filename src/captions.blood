@@ -85,7 +85,7 @@ priv fn ingest(mut s: Session, text: str, language: u64, final_line: bool, more:
         let complete = final_line || i + 1 < end
         if s.lines[i].source != language { s.lines[i] = Line { seen: now, source: language } }
         if s.lines[i].text != part && i < first_change { first_change = i }
-        let candidate = if complete { part.clone() } else { repeated_prefix(s.lines[i].text, part) }
+        let candidate = if !s.translate || language == s.target { "" } else if complete { part.clone() } else { repeated_prefix(s.lines[i].text, part) }
         if !still_matches(part, s.lines[i].shown) {
             s.lines[i].translation = ""
             s.lines[i].shown = ""

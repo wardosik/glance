@@ -514,6 +514,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
         initialized = YES;
         reviewState = review;
         starting = preparing;
+        if ((live && !recording) || (bilingual && !showTranslation)) releaseTranslations();
         live = recording;
         if (changed) {
             item.button.image = [NSImage imageWithSystemSymbolName:recording ? @"waveform.circle.fill" : @"captions.bubble" accessibilityDescription:@"Glance"];
@@ -569,6 +570,8 @@ Event gc_next(void) {
         }
     }
 }
+
+uint64_t gc_payload_size(void) { return payload.length; }
 
 uint64_t gc_read(uint8_t *bytes, size_t capacity) {
     size_t n = MIN(payload.length,capacity);

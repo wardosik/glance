@@ -28,13 +28,17 @@ struct Engine {
         return target.DecodePieces(results.at(0).hypotheses.at(0));
     }
 };
+std::list<std::pair<std::string, std::unique_ptr<Engine>>> engines;
+}
+
+extern "C" void gl_release_models() noexcept {
+    engines.clear();
 }
 
 extern "C" const char *gl_translate(const char *dir, const char *text, const char *prefix) noexcept {
     try {
         // Two pivot legs plus the alternate input in Auto mode. All calls
         // are serialized on the translation queue.
-        static std::list<std::pair<std::string, std::unique_ptr<Engine>>> engines;
         auto it = std::find_if(engines.begin(), engines.end(), [dir](const auto &p) { return p.first == dir; });
         if (it == engines.end()) {
             if (engines.size() == 3) engines.pop_back();

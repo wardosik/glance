@@ -11,11 +11,22 @@ NSString *resource(NSString *relative) {
     return [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:relative];
 }
 
+static dispatch_queue_t queue;
+static NSArray *verified;
+extern void gl_release_models(void);
+
+// Release only after pending final lines finish on the same serial worker.
+void releaseTranslations(void) {
+    if (queue) dispatch_async(queue, ^{
+        gl_release_models();
+        verified = nil;
+    });
+}
+
 static NSString *translateText(NSString *text, NSString *code, NSString *target) {
     NSArray *route = translationRoute(code,target);
     if (!route.count) return nil;
     // Only the serial translation worker (or the standalone smoke test) enters here.
-    static NSArray *verified;
     if (![verified isEqual:route]) {
         for (NSString *pack in route) if (!verifyPack(pack)) return nil;
         verified = route;
@@ -51,7 +62,6 @@ static uint64_t latestDraft;
 
 void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     @autoreleasepool {
-        static dispatch_queue_t queue;
         if (!queue) queue = dispatch_queue_create("glance.translation", DISPATCH_QUEUE_SERIAL);
         NSString *input = [[NSString alloc] initWithBytes:bytes length:bytesLen encoding:NSUTF8StringEncoding];
         NSString *code = speechCodes()[source], *target = LanguageChoice.current.target;
@@ -76,7 +86,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     tinyasr_session *stream;
     TinylidModel *identifier;
     NSUInteger source, quiet;
-    BOOL automatic;
+    BOOL automatic, lowCPU;
     double committedThrough;
     NSMutableData *pending;
     void (^emit)(BOOL, NSUInteger, NSString *);
@@ -88,6 +98,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     emit = [output copy];
     char error[512] = {};
     NSString *vadPath = resource(@"silero_vad.onnx");
+    lowCPU = ![NSUserDefaults.standardUserDefaults boolForKey:@"FastDrafts"];
     automatic = language == 2;
     if (language >= speechCodes().count) return nil;
     for (int i=0; i<(automatic ? 2 : 1); i++) {
@@ -97,7 +108,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
         models[i] = tinyasr_load_file(path.fileSystemRepresentation,
                                       vadPath.fileSystemRepresentation,error,sizeof(error));
         if (!models[i]) return nil;
-        tinyasr_set_threads(models[i], 3);
+        tinyasr_set_threads(models[i], lowCPU ? 1 : 3);
     }
     if (language == 2) {
         NSData *lid = [NSData dataWithContentsOfFile:resource(@"tinylid.bin")];
@@ -113,7 +124,7 @@ void gc_request(BYTES(bytes), uint64_t token, bool final, uint64_t source) {
     char error[512] = {};
     source = lang;
     committedThrough = 0; // TinyASR timestamps restart with each new stream.
-    stream = tinyasr_session_new(models[automatic ? lang : 0], speechCodes()[lang].UTF8String, NULL,4,0,error,sizeof(error));
+    stream = tinyasr_session_new(models[automatic ? lang : 0], speechCodes()[lang].UTF8String, NULL,4,lowCPU,error,sizeof(error));
     return stream != NULL;
 }
 

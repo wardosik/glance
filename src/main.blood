@@ -9,6 +9,7 @@ priv struct Event {
 priv extern service Mac {
     fn open() -> u64 = "gc_open"
     fn next() -> Event = "gc_next"
+    fn payload_size() -> u64 = "gc_payload_size"
     fn read(mut bytes: [u8]) -> u64 = "gc_read"
     fn status(active: bool, starting: bool, stopping: bool, pos: u64, lang: u64, translate: bool, lines: u64, review: u64) = "gc_status"
     fn show(text: [u8], second: [u8], position: u64, dual: bool, cursor: u64, seen: u64, paused: bool, delay: u64) = "gc_show"
@@ -25,7 +26,7 @@ priv extern service Mac {
 }
 
 priv fn payload() -> str needs { Mac } {
-    let buf = Vec.filled<u8>(32768, 0)
+    let buf = Vec.filled<u8>(Mac.payload_size(), 0)
     let n = Mac.read(mut buf)
     std.text.from_utf8_lossy(buf[0..n])
 }

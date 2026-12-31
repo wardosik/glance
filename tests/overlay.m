@@ -7,6 +7,7 @@
 #import "Phrases.m"
 #import "Host.m"
 #import "Controls.m"
+void releaseTranslations(void) {}
 void gc_stop(void) {}
 int smokeTest(NSString *path,NSUInteger n){return 1;}
 static CGFloat opacityAt(NSTextField *field, NSString *word) {
