@@ -9,11 +9,14 @@ static const CGFloat shoulder = 12;
 @property(copy) NSString *mode, *languages;
 @end
 
-// Between phrases, show only the two camera wings. The control row is
+// The dashboard owns the camera wings independently of caption placement. It is
 // revealed by pointer tracking, without a repeating timer.
 @interface RestingNotch : CaptionSurface
 @property NSRect collapsed;
-@property BOOL expanded;
+@property BOOL expanded, listening, busy, captions;
+- (void)updateText:(NSString *)words microphone:(BOOL)mic;
+- (void)refresh;
+- (void)clearText;
 @property(copy) NSString *privacy;
 @property(copy) void (^action)(NSInteger);
 - (void)expand:(BOOL)open animated:(BOOL)animated;

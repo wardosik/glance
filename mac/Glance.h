@@ -55,3 +55,7 @@ void confirmCopy(void);
 void showControls(NSButton *anchor);
 void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, BOOL hasHistoryKey,
                     NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count, ReviewState review);
+BOOL captionsEnabled(void);
+void refreshDashboard(void);
+void toggleCaptions(void);
+void syncCaptions(void);

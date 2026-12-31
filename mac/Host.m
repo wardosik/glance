@@ -15,11 +15,11 @@ typedef struct { uint64_t kind, arg; } Event;
 static NSStatusItem *item;
 static CaptionPanel *panel, *compactPanel;
 static RestingNotch *island;
-static LiveButton *liveButton, *copyButton;
+static BOOL captions, micLine;
 static NSTimer *advance;
-static uint64_t displayedIndex, seenAt;
+static uint64_t displayedIndex;
 static BOOL hasPhrase;
-static CGFloat cameraInset;
+
 static PanelMotion *panelMotion;
 static NSTextField *original, *translation;
 static CaptionStream *speechStream, *translationStream;
@@ -27,12 +27,12 @@ static NSTimer *previewStep;
 static CaptionFlow *sourceFlow, *targetFlow;
 static CGFloat primaryHeight, secondaryHeight;
 static NSUInteger reviewState;
-static uint64_t leftNotchAt;
+
 static BOOL reading;
 static NSTimeInterval pressed;
 static NSView *body;
 static CaptionSurface *surface;
-static NSTimer *menuWatch;
+
 static NSTimer *timeout;
 static NSMutableArray<NSArray *> *events;
 static NSData *payload;
@@ -40,7 +40,7 @@ static BOOL live, starting, finishing, bilingual, blockedShortcut;
 static NSUInteger position, language, lineCount;
 static NSScreen *screen;
 static EventHotKeyRef hotKey, historyKey, recallKey;
-static NSTimer *expiry, *copyFeedback;
+static NSTimer *expiry;
 static BOOL recallDown, quitAfterFlush;
 static NSURLSessionDataTask *pendingCleanup;
 BOOL recallAvailable(void) { return recallKey != NULL; }
@@ -88,16 +88,9 @@ static NSView *viewport(NSTextField *field) {
     return clip;
 }
 
-@interface LiveAction : NSObject
-@end
-@implementation LiveAction
-+ (void)copyRecent:(id)sender { post(CopyRecent,recallSeconds()*1000,nil); }
-+ (void)jump:(id)sender { post(ReturnToLive,0,nil); }
-@end
-
 static void preparePanel(void) {
     panelMotion = PanelMotion.new;
-    panelMotion.pointerOnly = YES;
+    panelMotion.pointerOnly = NO;
     panel = [[CaptionPanel alloc] initWithContentRect:NSZeroRect
         styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
         backing:NSBackingStoreBuffered defer:NO];
@@ -119,20 +112,8 @@ static void preparePanel(void) {
     body = NSView.new;
     body.wantsLayer = YES;
     [surface addSubview:body];
-    liveButton = [LiveButton buttonWithTitle:@"Live" target:LiveAction.class action:@selector(jump:)];
-    liveButton.bordered = NO;
-    liveButton.hidden = YES;
-    liveButton.toolTip = @"Return to live captions";
-    [liveButton setAccessibilityLabel:liveButton.toolTip];
-    [surface addSubview:liveButton];
-    copyButton = [LiveButton buttonWithTitle:@"" target:LiveAction.class action:@selector(copyRecent:)];
-    copyButton.bordered = NO;
-    copyButton.hidden = YES;
-    copyButton.toolTip = @"Copy recent speech without AI cleanup";
-    [copyButton setAccessibilityLabel:copyButton.toolTip];
-    [surface addSubview:copyButton];
-    original = label(19,NSColor.whiteColor);
-    translation = label(17,[NSColor colorWithSRGBRed:0.76 green:0.74 blue:1.0 alpha:1]);
+    original = label(15,NSColor.whiteColor);
+    translation = label(14,[NSColor colorWithSRGBRed:0.76 green:0.74 blue:1.0 alpha:1]);
     primaryHeight = sampleHeight(original,@"A\nA");
     secondaryHeight = sampleHeight(translation,@"א\nא");
     speechStream = [[CaptionStream alloc] initWithField:original translation:NO];
@@ -141,71 +122,6 @@ static void preparePanel(void) {
     [body addSubview:viewport(translation)];
     sourceFlow = [[CaptionFlow alloc] initWithField:original];
     targetFlow = [[CaptionFlow alloc] initWithField:translation];
-}
-
-// Reuse the notch hover check. Redrawing the held translation must not
-// restart the grace period. Pass the departure time on the recognition clock.
-static void checkReviewExit(BOOL inside, uint64_t now) {
-    if (inside || !reading || !(reviewState & ScrollReview)) {
-        leftNotchAt = 0;
-    } else if (!leftNotchAt) {
-        leftNotchAt = now;
-    } else if (now - leftNotchAt >= 2000) {
-        post(ReviewExpired,leftNotchAt,nil);
-        leftNotchAt = 0;
-    }
-}
-
-// The notch handles the scroll locally. Option bypasses it so the underlying
-// menu bar and the app below remain reachable without a global event monitor.
-static void revealMenuAt(NSPoint cursor, NSEventModifierFlags flags) {
-    BOOL inside = NSPointInRect(cursor,panel.frame);
-    BOOL bypass = inside && (flags & NSEventModifierFlagOption) && !(flags & NSEventModifierFlagCommand);
-    BOOL reveal = bypass && cameraInset > 0 && cursor.y >= NSMaxY(panel.frame)-cameraInset;
-    if (surface.docked) panel.ignoresMouseEvents = !panel.scrollEnabled || bypass;
-    liveButton.hidden = !surface.docked || !reading || reveal;
-    BOOL hover = inside && !bypass && panel.scrollEnabled && !reading && surface.docked &&
-        (NSWidth(surface.bounds)-surface.cameraWidth)/2 > shoulder + 128;
-    copyButton.hidden = !hover;
-    if (surface.actionsVisible != hover) {
-        surface.actionsVisible = hover;
-        surface.needsDisplay = YES;
-    }
-    BOOL hint = inside && !bypass && panel.scrollEnabled && !reading && (reviewState & CanRewind);
-    if (surface.showHint != hint || surface.revealMenu != reveal) {
-        if (surface.revealMenu != reveal) [panel invalidateShadow];
-        surface.revealMenu = reveal;
-        surface.showHint = hint;
-        surface.needsDisplay = YES;
-    }
-    if (surface.docked && (reading || leftNotchAt)) {
-        uint64_t now = NSProcessInfo.processInfo.systemUptime*1000;
-        checkReviewExit(inside,now);
-        if (!reading) return;
-        uint64_t seconds = now > seenAt ? (now - seenAt)/1000 : 0;
-        if (surface.secondsBehind != seconds) {
-            surface.secondsBehind = seconds;
-            surface.needsDisplay = YES;
-        }
-    }
-}
-
-static void watchMenu(BOOL enabled) {
-    if (!enabled) {
-        leftNotchAt = 0;
-        [menuWatch invalidate];
-        menuWatch = nil;
-        surface.revealMenu = surface.showHint = NO;
-        liveButton.hidden = copyButton.hidden = YES;
-        surface.actionsVisible = NO;
-    } else {
-        revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags);
-        if (!menuWatch) {
-            menuWatch = [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES
-                block:^(NSTimer *timer) { revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags); }];
-            menuWatch.tolerance = .015;
-        }
-    }
 }
 
 static void resetStreams(void) {
@@ -228,44 +144,66 @@ static void showIsland(void) {
         compactPanel.animationBehavior = NSWindowAnimationBehaviorNone;
         island = [[RestingNotch alloc] initWithFrame:NSZeroRect];
         island.action = ^(NSInteger index) {
-            if (!index) showWorkspace();
-            else if (index == 1) markChapter();
-            else post(Toggle,0,nil);
-            [island expand:NO animated:YES];
+            if (index == 0) showWorkspace();
+            if (index == 1) toggleCaptions();
+            if (index == 2) markChapter();
+            if (index == 3 && !finishing) post(Toggle,0,nil);
+            if (index==0) [island expand:NO animated:YES];
         };
         compactPanel.contentView = island;
     }
-    CGFloat width = MAX(surface.cameraWidth,166)+2*shoulder+84;
-    island.collapsed = NSMakeRect(round(NSMidX(panel.frame)-width/2), NSMaxY(panel.frame)-surface.menuHeight,
-                                  width,surface.menuHeight);
-    island.cameraWidth = MAX(surface.cameraWidth,166);
-    island.menuHeight = surface.menuHeight;
-    island.mode = inputName();
-    island.languages = @"● LIVE";
-    island.privacy = historyNotice();
+    NSScreen *display = NSScreen.mainScreen;
+    for (NSScreen *d in NSScreen.screens) if (d.safeAreaInsets.top>0) { display=d; break; }
+    CGFloat top = display.safeAreaInsets.top;
+    CGFloat camera = top ? NSWidth(display.frame)-NSWidth(display.auxiliaryTopLeftArea)-NSWidth(display.auxiliaryTopRightArea) : 0;
+    island.cameraWidth = MAX(camera,166);
+    island.menuHeight = MAX(top,29);
+    CGFloat width = island.cameraWidth+2*shoulder+84;
+    CGFloat edge = top ? NSMaxY(display.frame) : NSMaxY(display.visibleFrame);
+    island.collapsed = NSMakeRect(round(NSMidX(display.frame)-width/2),edge-island.menuHeight,width,island.menuHeight);
+    refreshDashboard();
     [island expand:NO animated:NO];
     [compactPanel orderFrontRegardless];
 }
-
-void gc_hide(void) {
-    if (live && !finishing && !starting && surface.docked && position==0) showIsland();
-    else [compactPanel orderOut:nil];
-    reading = NO;
-    [advance invalidate];
-    advance = nil;
-    hasPhrase = NO;
-    panel.scrollEnabled = NO;
+BOOL captionsEnabled(void) { return captions; }
+void refreshDashboard(void) {
+    island.listening = live && !finishing;
+    island.busy = starting || finishing;
+    island.captions = captions;
+    island.mode = inputName();
+    island.languages = starting ? @"STARTING" : finishing ? @"ENDING" : live ? @"● LIVE" : @"IDLE";
+    island.privacy = historyNotice();
+    [island refresh];
+}
+static void hideCaptionWindow(void) {
     [body.layer removeAnimationForKey:@"phrase"];
     resetStreams();
-    watchMenu(NO);
-    [timeout invalidate];
-    timeout = nil;
+    panel.scrollEnabled = NO;
+    if (!panel.visible) return;
     [panelMotion dismiss:surface completion:^{
         [panel orderOut:nil];
         [sourceFlow reset];
         [targetFlow reset];
         [panelMotion reset:surface];
     }];
+}
+void toggleCaptions(void) {
+    captions = !captions;
+    if (!captions) {
+        hideCaptionWindow();
+        if (reading) post(ReturnToLive,0,nil);
+    } else if (live) post(Position,position,nil);
+    refreshDashboard();
+    updateControls(live,starting,finishing,!blockedShortcut,historyKey!=NULL,position,language,bilingual,lineCount,reviewState);
+}
+void gc_hide(void) {
+    reading = NO;
+    [advance invalidate];
+    advance = nil;
+    hasPhrase = NO;
+    [timeout invalidate];
+    timeout = nil;
+    hideCaptionWindow();
 }
 
 static BOOL rightToLeft(NSString *text) {
@@ -279,88 +217,58 @@ static BOOL rightToLeft(NSString *text) {
 }
 
 static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger layout, BOOL dual) {
-    BOOL opening = compactPanel.visible;
-    [compactPanel orderOut:nil];
     if (!stream) resetStreams();
     if (!screen || ![NSScreen.screens containsObject:screen]) screen = NSScreen.mainScreen;
-    NSScreen *target = screen;
-    if (layout == 0) {
-        for (NSScreen *s in NSScreen.screens) if (s.safeAreaInsets.top > 0) { target = s; break; }
-    }
-    NSRect area = target.visibleFrame;
-    BOOL dock = layout == 0;
-    cameraInset = dock ? target.safeAreaInsets.top : 0;
-    // External displays still get the same fixed controls, below the menu bar.
-    CGFloat inset = dock ? MAX(cameraInset,30) : 0;
-    CGFloat width = MIN(NSWidth(area)-32,dock ? 618 : 706);
-    CGFloat pad = dock ? shoulder : 0;
-    CGFloat inner = width - 48;
+    NSRect area = screen.visibleFrame;
+    CGFloat width = MIN(NSWidth(area)-32,464);
+    CGFloat inner = width-54;
     BOOL rtl = rightToLeft(text);
-
-    // Reserve independent, top-aligned line boxes for the entire speech turn.
-    // The panel never measures its size from a draft, translation or history.
     CGFloat first = primaryHeight, second = dual ? secondaryHeight : 0;
-    CGFloat insetY = 10;
-    CGFloat h = first + second + 2*insetY + (dual ? 4 : 0);
-    CGFloat center = cameraInset ? NSMidX(target.frame) : NSMidX(area);
-    CGFloat x = round(center - width/2);
-    CGFloat y = dock ? (cameraInset ? NSMaxY(target.frame) : NSMaxY(area)) - h - inset :
-                layout == 1 ? NSMinY(area)+60 : NSMaxY(area)-h-26;
+    CGFloat insetY = 8;
+    CGFloat h = first + second + 2*insetY + (dual ? 3 : 0);
+    CGFloat x = round(NSMidX(area) - width/2);
+    CGFloat y = layout==2 ? NSMaxY(area)-h-40 : NSMinY(area)+48;
     if (layout == 3) {
         NSString *origin = [NSUserDefaults.standardUserDefaults stringForKey:@"FloatingOrigin"];
         NSPoint p = origin ? NSPointFromString(origin) : NSMakePoint(x, NSMinY(area)+118);
         x = MAX(NSMinX(area), MIN(p.x, NSMaxX(area)-width));
         y = MAX(NSMinY(area), MIN(p.y, NSMaxY(area)-h));
     }
-    NSRect frame = NSMakeRect(x-pad,y,width+2*pad,h+inset);
+    NSRect frame = NSMakeRect(x,y,width,h);
     if (!NSEqualRects(panel.frame,frame)) [panel setFrame:frame display:NO];
-    surface.docked = dock;
     surface.floating = layout == 3;
-    surface.menuHeight = inset;
-    surface.cameraWidth = cameraInset ? NSWidth(target.frame)-NSWidth(target.auxiliaryTopLeftArea)-NSWidth(target.auxiliaryTopRightArea) : 0;
     surface.reviewing = reading;
     panel.movableByWindowBackground = layout == 3;
-    panel.scrollEnabled = dock && hasPhrase && live;
-    panel.ignoresMouseEvents = layout != 3 && !panel.scrollEnabled;
-    liveButton.frame = NSMakeRect(NSWidth(frame)-shoulder-24-64,h+floor((inset-30)/2),66,30);
-    copyButton.frame = NSMakeRect(NSMaxX(liveButton.frame)-94,NSMinY(liveButton.frame),94,30);
-    if (!copyFeedback) copyButton.title = [NSString stringWithFormat:@"Copy %lus",(unsigned long)recallSeconds()];
-    surface.mode = reading ? @"Paused" : starting ? @"Glance" : !live ? @"Preview" : inputName();
+    panel.scrollEnabled = layout==3 && hasPhrase && live;
+    panel.ignoresMouseEvents = layout!=3;
+    surface.mode = !live ? @"Preview" : micLine ? @"Mic" : @"Mac";
     LanguageChoice *choice = LanguageChoice.current;
     NSString *from = [choice.source isEqual:@"auto"] ? (rtl ? @"HE" : @"EN") : speechBase(choice.source).uppercaseString;
     NSString *to = [choice.target componentsSeparatedByString:@"-"].firstObject.uppercaseString;
     surface.languages = dual && ![from isEqual:to] ? [NSString stringWithFormat:@"%@  →  %@",from,to] : from;
     if (starting || [text hasPrefix:@"Listening to "]) surface.languages = @"";
-    watchMenu(inset > 0);
+
     surface.needsDisplay = YES;
-    body.frame = NSMakeRect(pad,0,width,h);
-    original.superview.frame = NSMakeRect(24,h-insetY-first,inner,first);
-    translation.superview.frame = NSMakeRect(24,insetY,inner,second);
+    body.frame = NSMakeRect(0,0,width,h);
+    original.superview.frame = NSMakeRect(38,h-insetY-first,inner,first);
+    translation.superview.frame = NSMakeRect(38,insetY,inner,second);
     original.frame = original.superview.bounds;
     translation.frame = translation.superview.bounds;
     BOOL changed = [sourceFlow show:text width:inner rtl:rtl];
     BOOL changedTarget = [targetFlow show:dual ? translated : @"" width:inner rtl:rightToLeft(translated)];
+    // Center short lines in each lane and keep translated lines close together.
+    CGFloat used = ceil([original.cell cellSizeForBounds:NSMakeRect(0,0,inner,CGFLOAT_MAX)].height);
+    CGFloat shift = MAX(0,first-used);
+    original.frame = NSMakeRect(0, -(floor(shift/2)),inner,first);
     // After a resume, prime the word clocks at full contrast. Otherwise
     // the next partial would animate all the existing words again.
     if (!stream || changed) [speechStream updateAnimated:stream];
     if (!stream || changedTarget) [translationStream updateAnimated:stream];
     if (!panel.visible || panelMotion.closing) {
         [panel orderFrontRegardless];
-        if (opening && dock && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
-            CABasicAnimation *unfold = [CABasicAnimation animationWithKeyPath:@"transform"];
-            CGFloat sx = NSWidth(island.collapsed)/NSWidth(frame), sy = inset/NSHeight(frame);
-            CATransform3D t = CATransform3DMakeScale(sx,sy,1);
-            t.m42 = (NSHeight(frame)-inset)/2;
-            unfold.fromValue = [NSValue valueWithCATransform3D:t];
-            unfold.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
-            unfold.duration = .24;
-            unfold.timingFunction = [CAMediaTimingFunction functionWithControlPoints:.2 :1 :.3 :1];
-            [surface.layer addAnimation:unfold forKey:@"unfold"];
-        }
-        [panelMotion show:surface from:NSMakePoint(NSMidX(surface.bounds),dock ? NSHeight(surface.bounds) : NSMidY(surface.bounds))];
+        [panelMotion show:surface from:NSMakePoint(NSMidX(surface.bounds),NSMidY(surface.bounds))];
     }
-    panel.ignoresMouseEvents = layout != 3 && (!panel.scrollEnabled || surface.revealMenu);
-    if (dock) revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags);
+    panel.ignoresMouseEvents = layout!=3;
     [timeout invalidate];
     if (reading || starting || advance) { timeout = nil; return; }
     timeout = [NSTimer scheduledTimerWithTimeInterval:live ? 6 : 4 repeats:NO block:^(NSTimer *t){ post(Hide,0,nil); }];
@@ -375,7 +283,7 @@ static NSString *spokenKey(NSString *text) {
         range:NSMakeRange(0,text.length) withTemplate:@""];
 }
 
-void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t index,uint64_t stamp,bool paused,uint64_t delay) {
+void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t index,uint64_t stamp,bool paused,uint64_t delay,bool microphone) {
     @autoreleasepool {
         [advance invalidate];
         advance = nil;
@@ -395,15 +303,22 @@ void gc_show(BYTES(text),BYTES(translated),uint64_t layout,bool dual,uint64_t in
                 target = translation.stringValue;
         }
         displayedIndex = index;
-        seenAt = stamp;
+        micLine = microphone || (useMicrophone() && !bothInputs());
         hasPhrase = YES;
         reading = paused;
+        if (!captions) {
+            [timeout invalidate];
+            timeout = nil;
+            if (!advance && !paused) timeout = [NSTimer scheduledTimerWithTimeInterval:6 repeats:NO block:^(NSTimer *timer){ post(Hide,0,nil); }];
+            return;
+        }
         if (manual) [body.layer removeAnimationForKey:@"phrase"];
         if (transition && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
             CATransition *swap = CATransition.animation;
-            swap.type = kCATransitionFade;
+            swap.type = kCATransitionPush;
+            swap.subtype = kCATransitionFromBottom;
             swap.timingFunction = [CAMediaTimingFunction functionWithControlPoints:.23 :1 :.32 :1];
-            swap.duration = .12;
+            swap.duration = .34;
             [body.layer addAnimation:swap forKey:@"phrase"];
         }
         render(source,target,append,layout,dual);
@@ -471,6 +386,7 @@ static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user)
     } else if (key.id == 2) {
         // Tap to latch a pause. A long press is a temporary peek.
         if (down && pressed == 0) {
+            if (!captions) return noErr;
             pressed = reading ? -1 : NSProcessInfo.processInfo.systemUptime;
             post(reading ? ReturnToLive : LookBack,0,nil);
         } else if (!down) {
@@ -494,6 +410,7 @@ static GlanceDelegate *host;
     gc_stop();
     return NSTerminateLater;
 }
+- (void)applicationDidChangeScreenParameters:(NSNotification *)note { if (panel) showIsland(); }
 - (void)openControls:(NSButton *)sender {
     screen = item.button.window.screen ?: NSScreen.mainScreen;
     showControls(sender);
@@ -559,7 +476,7 @@ uint64_t gc_open(void) {
         if (otherCopyRunning(NSRunningApplication.currentApplication)) {
             NSAlert *alert = NSAlert.new;
             alert.messageText = @"Glance is already running";
-            alert.informativeText = @"Use the captions icon in the menu bar. To switch versions, save any transcript you need and quit the running copy first.";
+            alert.informativeText = @"Use the waveform icon in the menu bar. To switch versions, save any transcript you need and quit the running copy first.";
             [NSApp activate];
             [alert runModal];
             exit(0);
@@ -581,8 +498,8 @@ uint64_t gc_open(void) {
         prepareControls();
         item.button.target = host;
         item.button.action = @selector(openControls:);
-        item.button.toolTip = @"Glance · Live captions";
-        item.button.image = [NSImage imageWithSystemSymbolName:@"captions.bubble" accessibilityDescription:@"Glance"];
+        item.button.toolTip = @"Glance · On device";
+        item.button.image = [NSImage imageWithSystemSymbolName:@"waveform" accessibilityDescription:@"Glance"];
         EventTypeSpec keys[] = {{kEventClassKeyboard,kEventHotKeyPressed},{kEventClassKeyboard,kEventHotKeyReleased}};
         InstallApplicationEventHandler(keyHandler,2,keys,NULL,NULL);
         blockedShortcut = RegisterEventHotKey(kVK_ANSI_G,optionKey|cmdKey,(EventHotKeyID){'Glnc',1},
@@ -591,12 +508,8 @@ uint64_t gc_open(void) {
         panel.delegate = host;
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         NSUInteger saved = [defaults integerForKey:@"Options"] % 10 + 10 * [speechCodes() indexOfObject:LanguageChoice.current.source];
-        if (![defaults boolForKey:@"Seen"]) {
-            [defaults setBool:YES forKey:@"Seen"];
-            render(@"Choose your languages in the Glance menu.",@"",NO,saved%10,NO);
-            surface.mode = @"Glance";
-            surface.languages = @"";
-        }
+        if (saved%10==0) saved++;
+        showIsland();
         return saved;
     }
 }
@@ -615,10 +528,10 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
         if ((live && !recording) || (bilingual && !showTranslation)) releaseTranslations();
         live = recording;
         if (changed) {
-            item.button.image = [NSImage imageWithSystemSymbolName:recording ? @"waveform.circle.fill" : @"captions.bubble" accessibilityDescription:@"Glance"];
+            item.button.image = [NSImage imageWithSystemSymbolName:recording ? @"waveform.circle.fill" : @"waveform" accessibilityDescription:@"Glance"];
             item.button.contentTintColor = recording ? NSColor.systemIndigoColor : nil;
-            item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? ([@"Glance · " stringByAppendingString:inputName()]) : @"Glance · Live captions";
-            if (preparing || recording) render(preparing ? @"Starting…" : ([@"Listening to " stringByAppendingString:inputName()]), @"",NO,layout,showTranslation);
+            item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? ([@"Glance · " stringByAppendingString:inputName()]) : @"Glance · On device";
+            if (preparing) gc_hide();
             if (recording) {
                 beginHistory();
                 if (RegisterEventHotKey(kVK_ANSI_V,optionKey|shiftKey,(EventHotKeyID){'Glnc',3},
@@ -645,7 +558,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
             [pendingCleanup cancel];
             pendingCleanup = nil;
         }
-        if (!recording || stopping || layout != 0) [compactPanel orderOut:nil];
+
         if (finishing != stopping && stopping) { finishing = YES; gc_hide(); }
         if (position != layout || language != lang || bilingual != showTranslation) {
             LanguageChoice.current.enabled = showTranslation;
@@ -657,6 +570,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
         position = layout;
         language = lang;
         lineCount = count;
+        if (changed || stopping) refreshDashboard();
         updateControls(live, starting, finishing, !blockedShortcut, historyKey != NULL, position, language, bilingual, lineCount, reviewState);
     }
 }
@@ -674,13 +588,20 @@ Event gc_next(void) {
                 }
                 NSString *value = event[2];
                 if (action == Final && live) recordWords(value,useMicrophone() && (!bothInputs() || [event[1] unsignedIntegerValue]>=1000));
-                if (action == Clear) forgetSession();
+                if (action == Clear) { forgetSession(); [island clearText]; }
                 if (action == Stopped || action == Failed) {
                     noteActivity(action == Stopped ? @"Capture stopped" : @"Capture failed");
                     if (quitAfterFlush) { flushHistory(); [NSApp replyToApplicationShouldTerminate:YES]; }
                     historyChanged();
                 }
-                if (action == Partial || action == Final) value = captionPhrases(value);
+                if (action == Partial || action == Final) {
+                    value = captionPhrases(value);
+                    // Feed the dashboard at recognition time even during caption review.
+                    if (live && !finishing) {
+                        BOOL mic = useMicrophone() && (!bothInputs() || [event[1] unsignedIntegerValue]>=1000);
+                        [island updateText:[value componentsSeparatedByString:@"\n"].lastObject microphone:mic];
+                    }
+                }
                 if (action == Final && [event[1] isEqual:events.firstObject[1]] && [events.firstObject.firstObject unsignedLongLongValue] == Partial)
                     action = FinalWithTail;
                 payload = [value dataUsingEncoding:NSUTF8StringEncoding];
@@ -721,14 +642,6 @@ void gc_export(BYTES(bytes),bool save) {
             if ([NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString]) {
                 noteActivity(@"Speech copied to clipboard");
                 confirmCopy();
-                if (!copyButton.hidden) {
-                    [copyFeedback invalidate];
-                    copyButton.title = @"Copied";
-                    copyFeedback = [NSTimer scheduledTimerWithTimeInterval:1.2 repeats:NO block:^(NSTimer *timer) {
-                        copyFeedback = nil;
-                        copyButton.title = [NSString stringWithFormat:@"Copy %lus",(unsigned long)recallSeconds()];
-                    }];
-                }
             }
             else alert(@"Couldn’t copy the transcript. Try Save instead.");
             return;

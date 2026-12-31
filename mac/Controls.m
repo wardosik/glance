@@ -124,7 +124,11 @@ static NSDictionary *typeStyle(CGFloat size, NSFontWeight weight, NSColor *ink) 
 
 static NSPopover *popover;
 @interface Controls : NSViewController
-@property MenuAction *start, *sample, *clipButton, *save, *clear;
+@property BOOL compact;
+@property MenuAction *settings;
+@property NSArray *expandedFrames;
+@property NSTextField *sourceLabel;
+@property MenuAction *captionToggle, *start, *sample, *clipButton, *save, *clear;
 @property MenuAction *history, *previous, *next;
 @property NSTextField *note, *summary, *translationLabel;
 @property NSSwitch *translate;
@@ -181,21 +185,24 @@ static NSPopover *popover;
     MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(306,596,32,32) action:Quit];
     quit.toolTip = @"Quit Glance";
     [quit setAccessibilityLabel:quit.toolTip];
-    _start = [self button:@"Start captions" symbol:@"waveform" frame:NSMakeRect(18,536,318,42) action:Toggle];
-    [self text:@"Placement" frame:NSMakeRect(16,498,140,18) size:13 color:0xe1e2e9];
+    _settings = [self button:@"" symbol:@"slider.horizontal.3" frame:NSMakeRect(268,596,32,32) action:Quit];
+    _settings.action = @selector(changeSize:);
+    [_settings setAccessibilityLabel:@"Show or hide settings"];
+    _start = [self button:@"Start listening" symbol:@"waveform" frame:NSMakeRect(18,536,318,42) action:Toggle];
+    _captionToggle = [self button:@"Add live captions" symbol:@"captions.bubble" frame:NSMakeRect(12,491,204,32) action:Preview];
+    _captionToggle.action = @selector(toggleWindow:);
     _sample = [self button:@"Preview" symbol:@"eye" frame:NSMakeRect(258,493,86,28) action:Preview];
     _placements = NSMutableArray.array;
-    const NSUInteger order[] = {0,2,1,3};
-    for (NSUInteger i=0; i<4; i++) {
+    const NSUInteger order[] = {1,2,3};
+    for (NSUInteger i=0; i<3; i++) {
         LayoutChoice *b = [LayoutChoice new];
         b.location = order[i];
-        b.title = @[@"Notch",@"Bottom",@"Top",@"Floating"][b.location];
-        if (b.location == 0) b.toolTip = @"Scroll up on the notch to read back. Hold Option to reach the menu bar.";
+        b.title = @[@"",@"Bottom",@"Top",@"Floating"][b.location];
         b.tag = Position;
         b.target = self;
         b.action = @selector(act:);
         b.bordered = NO;
-        b.frame = NSMakeRect(18+81*i,421,75,67);
+        b.frame = NSMakeRect(18+108*i,421,102,67);
         [b setAccessibilityLabel:b.title];
         [b setAccessibilityRole:NSAccessibilityRadioButtonRole];
         [self.view addSubview:b];
@@ -223,7 +230,7 @@ static NSPopover *popover;
     _translate.action = @selector(act:);
     [_translate setAccessibilityLabel:@"Show translation"];
     [self.view addSubview:_translate];
-    [self text:@"Audio input" frame:NSMakeRect(16,292,128,18) size:13 color:0xe1e2e9];
+    _sourceLabel = [self text:@"Audio input" frame:NSMakeRect(16,292,128,18) size:13 color:0xe1e2e9];
     _sourceMenu = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,287,194,28)];
     [_sourceMenu addItemsWithTitles:@[@"System audio", @"Microphone", @"System + microphone"]];
     [_sourceMenu selectItemAtIndex:bothInputs() ? 2 : useMicrophone()];
@@ -238,7 +245,7 @@ static NSPopover *popover;
     _engine.font = [NSFont systemFontOfSize:12];
     [_engine selectItemAtIndex:[NSUserDefaults.standardUserDefaults integerForKey:@"DecoderMode"]];
     [_engine setAccessibilityLabel:@"Recognition mode"];
-    _engine.toolTip = @"Same full decoder in every mode. Adaptive uses one thread on battery and three on AC. Restart captions after changing power source.";
+    _engine.toolTip = @"Same full decoder in every mode. Adaptive uses one thread on battery and three on AC. Restart listening after changing power source.";
     _engine.target = self;
     _engine.action = @selector(changeEngine:);
     [self.view addSubview:_engine];
@@ -281,11 +288,33 @@ static NSPopover *popover;
     _summary = [self text:@"" frame:NSMakeRect(16,51,315,17) size:11 color:0xadadba];
     _clipButton = [self button:@"Copy" symbol:@"doc.on.doc" frame:NSMakeRect(10,12,84,30) action:CopyText];
     _save = [self button:@"Save…" symbol:@"square.and.arrow.down" frame:NSMakeRect(99,12,82,30) action:SaveText];
-    MenuAction *workspaceButton = [self button:@"History" symbol:@"clock.arrow.circlepath" frame:NSMakeRect(178,12,84,30) action:Quit];
+    MenuAction *workspaceButton = [self button:@"Topics" symbol:@"square.grid.2x2" frame:NSMakeRect(178,12,84,30) action:Quit];
     workspaceButton.action = @selector(openHistory:);
     workspaceButton.toolTip = @"Open workspace and search conversations";
     _clear = [self button:@"Clear" symbol:@"trash" frame:NSMakeRect(252,12,92,30) action:Clear];
+    NSMutableArray *frames = NSMutableArray.array;
+    for (NSView *v in self.view.subviews) [frames addObject:[NSValue valueWithRect:v.frame]];
+    _expandedFrames = frames;
 }
+- (void)changeSize:(id)sender {
+    _compact = !_compact;
+    _settings.symbol = _compact ? @"slider.horizontal.3" : @"chevron.up";
+    _settings.toolTip = _compact ? @"Show settings" : @"Hide settings";
+    _settings.needsDisplay = YES;
+    NSSize size = NSMakeSize(354,_compact ? 284 : 648);
+    self.view.frame = NSMakeRect(0,0,size.width,size.height);
+    [self.view.subviews enumerateObjectsUsingBlock:^(NSView *v,NSUInteger i,BOOL *stop) {
+        NSRect frame = [self.expandedFrames[i] rectValue];
+        CGFloat y = NSMinY(frame);
+        BOOL input = v==self.sourceMenu || v==self.sourceLabel;
+        v.hidden = self.compact && y>79 && y<490 && !input;
+        if (self.compact && y>=490) frame.origin.y -= 364;
+        if (self.compact && input) frame.origin.y -= 195;
+        v.frame = frame;
+    }];
+    popover.contentSize = size;
+}
+- (void)toggleWindow:(id)sender { toggleCaptions(); }
 - (void)openHistory:(id)sender {
     [popover performClose:nil];
     showWorkspace();
@@ -332,9 +361,11 @@ static NSPopover *popover;
     }
     [NSUserDefaults.standardUserDefaults setInteger:_rolling.indexOfSelectedItem forKey:@"HistoryMode"];
     _rolling.toolTip = historyNotice();
+    refreshDashboard();
 }
 - (void)changeInput:(NSPopUpButton *)sender {
     [NSUserDefaults.standardUserDefaults setInteger:sender.indexOfSelectedItem forKey:@"Microphone"];
+    refreshDashboard();
     _idleNote = [inputName() stringByAppendingString:@" · On device"];
     [self refreshDownload];
 }
@@ -367,7 +398,7 @@ static NSPopover *popover;
     [_targets selectItemAtIndex:[_targets indexOfItemWithRepresentedObject:choice.target]];
     _translate.state = choice.enabled;
     _translationLabel.textColor = rgb(choice.enabled ? 0xe1e2e9 : 0xadadba);
-    _targets.toolTip = _targets.enabled ? targetNames()[choice.target] : @"Stop captions to change the translation language.";
+    _targets.toolTip = _targets.enabled ? targetNames()[choice.target] : @"Stop listening to change the translation language.";
 }
 
 - (void)refreshDownload {
@@ -375,7 +406,7 @@ static NSPopover *popover;
     BOOL ready = languagesReady();
     _start.active = NO;
     _start.title = _download ? @"Cancel download" : _downloadError ? @"Retry download" :
-                   ready ? @"Start captions" : @"Download language packs";
+                   ready ? @"Start listening" : @"Download language packs";
     _start.symbol = _download ? @"xmark.circle" : ready ? @"waveform" : @"arrow.down.circle";
     _start.shortcut = ready ? _idleShortcut : @"";
     _start.needsDisplay = YES;
@@ -502,6 +533,7 @@ void prepareControls(void) {
     popover.behavior = NSPopoverBehaviorTransient;
     popover.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     [controls loadViewIfNeeded];
+    [controls changeSize:nil];
 }
 
 void showControls(NSButton *anchor) {
@@ -513,7 +545,7 @@ void showControls(NSButton *anchor) {
 
 void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, BOOL hasHistoryKey,
                     NSUInteger pos, NSUInteger lang, BOOL translate, NSUInteger count, ReviewState review) {
-    NSString *title = finishing ? @"Finishing…" : starting ? @"Cancel start" : live ? @"Stop captions" : @"Start captions";
+    NSString *title = finishing ? @"Finishing…" : starting ? @"Cancel start" : live ? @"Stop listening" : @"Start listening";
     controls.start.symbol = live || starting ? @"stop.fill" : @"waveform";
     controls.start.active = live || starting;
     controls.start.title = title;
@@ -525,15 +557,16 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
         ([inputName() stringByAppendingString:@" · On device"]);
     controls.note.textColor = rgb(live ? 0xafa7ff : 0xadadba);
     controls.history.shortcut = live && !hasHistoryKey ? @"" : @"⌥⌘B";
-    controls.history.enabled = (review & CanPause) != 0;
+    controls.history.enabled = captionsEnabled() && (review & CanPause) != 0;
     controls.history.active = (review & Paused) != 0;
-    controls.previous.enabled = (review & CanRewind) != 0;
-    controls.next.enabled = (review & CanAdvance) != 0;
+    controls.previous.enabled = captionsEnabled() && (review & CanRewind) != 0;
+    controls.next.enabled = captionsEnabled() && (review & CanAdvance) != 0;
     controls.history.title = controls.history.active ? @"Back to live" : @"Pause reading";
     controls.history.symbol = controls.history.active ? @"forward.end.fill" : @"pause.fill";
     controls.history.toolTip = controls.history.active ? @"Jump to the newest words." :
         @"Pause the words while Glance keeps listening. Tap the shortcut to toggle or hold for a quick pause.";
     controls.history.needsDisplay = YES;
+    syncCaptions();
     controls.recallLabel.stringValue = live && !recallAvailable() ? @"Shortcut busy" : @"Insert  ⌥⇧V";
     controls.rolling.enabled = controls.duration.enabled = !live && !starting && !finishing;
     controls.sourceMenu.enabled = controls.engine.enabled = controls.sample.enabled = !live && !starting;
@@ -542,7 +575,7 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
         [b setAccessibilityValue:@(b.state)];
     }
     controls.languages.enabled = controls.targets.enabled = !live && !starting && !finishing;
-    controls.languages.toolTip = live ? @"Stop captions to change language" : @"Type a language name in the menu";
+    controls.languages.toolTip = live ? @"Stop listening to change language" : @"Type a language name in the menu";
     [controls showChoice];
     controls.translate.enabled = !starting && !finishing;
     if (live && !translate) {
@@ -560,4 +593,10 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
     controls.summary.stringValue = live && historyMode()!=0 ? historyNotice() : count ? [NSString stringWithFormat:@"%lu caption%@ · %@",(unsigned long)count,
         count == 1 ? @"" : @"s", live ? @"In memory" : @"Save before your next session"] :
         live ? @"Waiting for the first caption…" : @"No transcript yet";
+}
+
+void syncCaptions(void) {
+    controls.captionToggle.title = captionsEnabled() ? @"Hide live captions" : @"Add live captions";
+    controls.captionToggle.symbol = captionsEnabled() ? @"captions.bubble.fill" : @"captions.bubble";
+    controls.captionToggle.needsDisplay = YES;
 }

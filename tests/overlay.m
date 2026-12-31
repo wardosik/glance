@@ -139,40 +139,16 @@ static void sendTick(int delta) {
     CFRelease(cg);
 }
 
-static void testReviewExit(void) {
-    [events removeAllObjects];
-    reviewState = CanPause|Paused|ScrollReview;
-    checkReviewExit(YES,1000);
-    checkReviewExit(NO,1100);
-    checkReviewExit(NO,3099);
-    NSCAssert(!events.count && leftNotchAt==1100,@"Stay paused for two full seconds");
-    checkReviewExit(YES,3100);
-    checkReviewExit(YES,8000);
-    NSCAssert(!leftNotchAt && !events.count,@"Hovering cancels the pending return");
-    checkReviewExit(NO,9000);
-    checkReviewExit(NO,10999);
-    NSCAssert(!events.count,@"A second departure starts a fresh countdown");
-    checkReviewExit(NO,11000);
-    NSCAssert(events.count==1 && [events[0][0] integerValue]==ReviewExpired &&
-              [events[0][1] integerValue]==9000,@"Return uses the latest departure");
-    [events removeAllObjects];
-    checkReviewExit(NO,15000);
-    reviewState = CanPause|Paused;
-    checkReviewExit(NO,17000);
-    NSCAssert(!events.count && !leftNotchAt,@"Manual pause stays paused");
-    reviewState = CanPause|CanRewind;
-}
-
 static void testFastSpeech(void) {
     testPhrases();
     testScroll();
-    gc_show(UTF8(@"Budget of 5"),UTF8(@"תקציב של 5"),0,true,0,gc_now(),false,0);
-    gc_show(UTF8(@"Budget of 5."),UTF8(@""),0,true,0,gc_now(),false,0);
+    gc_show(UTF8(@"Budget of 5"),UTF8(@"תקציב של 5"),0,true,0,gc_now(),false,0,false);
+    gc_show(UTF8(@"Budget of 5."),UTF8(@""),0,true,0,gc_now(),false,0,false);
     NSCAssert([translation.stringValue containsString:@"5"],@"Punctuation alone must not blink the translation");
-    gc_show(UTF8(@"Budget of 50."),UTF8(@""),0,true,0,gc_now(),false,0);
+    gc_show(UTF8(@"Budget of 50."),UTF8(@""),0,true,0,gc_now(),false,0,false);
     NSCAssert(!translation.stringValue.length,@"A changed number cannot leave stale Hebrew");
-    gc_show(UTF8(@"Hello."),UTF8(@"שלום."),0,true,1,gc_now(),false,0);
-    gc_show(UTF8(@"Hello."),UTF8(@""),0,true,2,gc_now(),false,0);
+    gc_show(UTF8(@"Hello."),UTF8(@"שלום."),0,true,1,gc_now(),false,0,false);
+    gc_show(UTF8(@"Hello."),UTF8(@""),0,true,2,gc_now(),false,0,false);
     NSCAssert(!translation.stringValue.length,@"New phrases never inherit a translation");
     gc_hide();
     NSString *a = @"We originally planned to launch on Monday,";
@@ -182,52 +158,34 @@ static void testFastSpeech(void) {
     [events removeAllObjects];
     reviewState = CanPause|CanRewind;
     for (NSUInteger layout = 0; layout < 4; layout++) {
-        gc_show(UTF8(a),UTF8(@""),layout,true,0,stamp,false,300);
+        gc_show(UTF8(a),UTF8(@""),layout,true,0,stamp,false,300,false);
         NSRect frame = panel.frame, first = original.superview.frame, second = translation.superview.frame;
         NSCAssert(advance.valid && !timeout,@"No silence timeout while another phrase is queued");
         [advance fire];
         NSCAssert([events.lastObject[0] integerValue] == AdvancePhrase,@"One-shot timer advances");
         [events removeAllObjects];
-        gc_show(UTF8(a),UTF8(he),layout,true,0,stamp,false,500);
+        gc_show(UTF8(a),UTF8(he),layout,true,0,stamp,false,500,false);
         NSCAssert(NSEqualRects(panel.frame,frame) && NSEqualRects(original.superview.frame,first),@"No translation reflow");
-        gc_show(UTF8(b),UTF8(@""),layout,true,1,stamp+3500,false,0);
+        gc_show(UTF8(b),UTF8(@""),layout,true,1,stamp+3500,false,0,false);
         NSCAssert(!advance && [original.stringValue isEqual:b] && !translation.stringValue.length,@"A fresh pair");
         NSCAssert(NSEqualRects(panel.frame,frame) && NSEqualRects(translation.superview.frame,second),@"Stable lanes");
-        NSCAssert(panel.scrollEnabled == (layout == 0) && panel.ignoresMouseEvents == (layout==1 || layout==2),@"Only the notch takes scroll");
-        if (!layout) {
-            NSPoint center = NSMakePoint(NSMidX(frame),NSMidY(frame));
-            revealMenuAt(center,0);
-            NSCAssert(surface.showHint && !surface.revealMenu && liveButton.hidden,@"Hint on hover");
-            NSCAssert(!copyButton.hidden,@"Recall on hover");
-            snap(panel.contentView,@"build/recall.png");
-            [copyButton performClick:nil];
-            NSCAssert([events.lastObject[0] integerValue]==CopyRecent &&
-                      [events.lastObject[1] integerValue]==recallSeconds()*1000,@"Copy the selected window");
-            [events removeAllObjects];
+        NSCAssert(panel.scrollEnabled == (layout == 3) && panel.ignoresMouseEvents == (layout!=3),@"Only the floating window takes scroll");
+        if (layout==3) {
             sendTick(1);
-            NSCAssert(events.count==1 && [events[0][0] integerValue]==PreviousCaption && [events[0][1] integerValue]==1,@"Previous phrase");
+            NSCAssert(events.count==1 && [events[0][0] integerValue]==PreviousCaption,@"Previous phrase");
             [events removeAllObjects];
-            revealMenuAt(center,NSEventModifierFlagOption);
-            NSCAssert(panel.ignoresMouseEvents && copyButton.hidden && !surface.showHint,@"Option passes through");
-            revealMenuAt(center,0);
-            NSCAssert(!panel.ignoresMouseEvents,@"Notch restored");
         }
-        gc_show(UTF8(a),UTF8(he),layout,true,0,stamp,true,0);
+        gc_show(UTF8(a),UTF8(he),layout,true,0,stamp,true,0,false);
         NSCAssert(!advance && !timeout && ![body.layer animationForKey:@"phrase"],@"Manual review holds still");
         NSCAssert(NSEqualRects(panel.frame,frame) && [original.stringValue isEqual:a] && [translation.stringValue isEqual:he],@"Review both lanes in place");
-        if (!layout) {
-            NSCAssert(!liveButton.hidden && surface.reviewing && surface.secondsBehind>=6,@"Time and catch-up control");
-            snap(panel.contentView,@"build/phrase-review.png");
-            testReviewExit();
+        if (layout==3) {
             sendTick(-1);
             NSCAssert([events.lastObject[0] integerValue]==NextCaption,@"Next phrase");
-            [liveButton performClick:nil];
-            NSCAssert([events.lastObject[0] integerValue]==ReturnToLive,@"Live button");
             [events removeAllObjects];
         }
-        gc_show(UTF8(b),UTF8(@"אבל הלקוח ביקש לדחות את ההשקה ליום חמישי."),layout,true,1,stamp+3500,false,0);
-        NSCAssert(liveButton.hidden && timeout && !reading && opacityAt(original,@"client")==1,@"Return at full contrast");
-        gc_show(UTF8(@"שלום לכולם"),UTF8(@""),layout,false,2,stamp,false,0);
+        gc_show(UTF8(b),UTF8(@"אבל הלקוח ביקש לדחות את ההשקה ליום חמישי."),layout,true,1,stamp+3500,false,0,false);
+        NSCAssert(timeout && !reading && opacityAt(original,@"client")==1,@"Return at full contrast");
+        gc_show(UTF8(@"שלום לכולם"),UTF8(@""),layout,false,2,stamp,false,0,false);
         NSCAssert(original.alignment == NSTextAlignmentRight && !translation.stringValue.length,@"Hebrew source");
         gc_hide();
     }
@@ -261,6 +219,7 @@ int main() {
         NSCAssert(([localNames(@{@"models":@[@{@"name":@"tiny"},@{@"name":@"remote:cloud"},
             @{@"name":@"alias",@"remote_host":@"elsewhere"}]}) isEqual:@[@"tiny"]]),@"Exclude remote models");
         prepareControls();
+        NSCAssert(!captions && controls.compact,@"Dashboard first");
         NSCAssert(controls.sourceMenu.numberOfItems == 3 && controls.engine.numberOfItems == 3,@"Input and recognition choices");
         NSCAssert(!selectedModel(),@"Raw recall by default");
         [controls populateModels:@[@"tiny"]];
@@ -275,6 +234,10 @@ int main() {
         NSCAssert([controls.languages.title isEqual:@"Spanish"] && [controls.targets.title isEqual:@"English"],@"Selected pair");
         NSCAssert([controls.targets indexOfItemWithRepresentedObject:@"es"] < 0,@"No same-language translation");
         snap(controls.view,@"build/controls.png");
+        [controls changeSize:nil];
+        NSCAssert(!controls.compact && !controls.engine.hidden,@"Expose all controls");
+        snap(controls.view,@"build/settings.png");
+        captions = YES;
         events = NSMutableArray.array;
         NSCAssert(!controls.clear.enabled && !controls.history.enabled, @"Unavailable actions");
         updateControls(NO,NO,NO,YES,NO,2,1,YES,8,YES);
@@ -323,14 +286,26 @@ int main() {
         NSCAssert(original.alignment == NSTextAlignmentRight && translation.alignment == NSTextAlignmentLeft,@"Arabic to English");
         gc_hide();
         testStreaming();
+        captions = NO;
         live = YES;
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.35]];
         showIsland();
+        island.mode = @"System + mic";
+        [island updateText:@"We can ship the update on Friday." microphone:NO];
+        [island updateText:@"I’ll send Maya the release notes." microphone:YES];
+        gc_show(UTF8(@"We can ship the update on Friday."),UTF8(@""),0,false,10,gc_now(),false,0,false);
+        gc_show(UTF8(@"I’ll send Maya the release notes."),UTF8(@""),0,false,11,gc_now(),false,0,true);
+        NSCAssert(!panel.visible && compactPanel.visible,@"Listening never opens captions by default");
+
         [island expand:NO animated:NO];
         snap(island,@"build/compact.png");
         [island expand:YES animated:NO];
         [island layoutSubtreeIfNeeded];
         snap(island,@"build/island.png");
         NSCAssert(NSMaxY(compactPanel.frame)==NSMaxY(island.collapsed),@"Island pinned at top");
+        toggleCaptions();
+        NSCAssert(captionsEnabled() && compactPanel.visible,@"Enable independently");
+        [events removeAllObjects];
         [compactPanel orderOut:nil];
         testWordIntervals();
         testFastSpeech();
@@ -344,29 +319,13 @@ int main() {
             NSCAssert(NSMinY(panel.frame)+NSMaxY(original.superview.frame) == baseline, @"English moved");
             NSCAssert(translation.alignment == NSTextAlignmentRight, @"Hebrew alignment");
             NSCAssert(original.alignment == NSTextAlignmentLeft, @"English alignment");
-            if (!layout) {
-                NSCAssert(surface.docked && panel.ignoresMouseEvents, @"Click-through camera mode");
-                NSBezierPath *path = notchPath(surface.bounds);
-                CGFloat top = NSHeight(surface.bounds);
-                NSCAssert([path containsPoint:NSMakePoint(shoulder+2,top-2)], @"No shoulder gap");
-                NSCAssert(![path containsPoint:NSMakePoint(shoulder+2,2)], @"Rounded base");
-                if (cameraInset > 0) {
-                    NSPoint topEdge = NSMakePoint(NSMidX(panel.frame),NSMaxY(panel.frame)-1);
-                    revealMenuAt(topEdge,0);
-                    NSCAssert(!surface.revealMenu, @"Hover preserves the black notch");
-                    revealMenuAt(topEdge,NSEventModifierFlagOption);
-                    NSCAssert(surface.revealMenu, @"Menu exposed");
-                    snap(panel.contentView,@"build/menu-reveal.png");
-                    revealMenuAt(topEdge,0);
-                    NSCAssert(!surface.revealMenu, @"Wide notch restored");
-                }
-                snap(panel.contentView,@"build/caption.png");
-            } else {
-                NSCAssert(!surface.docked && !menuWatch, @"No camera strip away from notch");
-                if (layout == 3) snap(panel.contentView,@"build/float.png");
-            }
+            NSCAssert(!surface.docked && NSWidth(panel.frame)<=464,@"Independent compact captions");
+            if (layout == 3) snap(panel.contentView,@"build/float.png");
+            if (!layout) snap(panel.contentView,@"build/caption.png");
         }
+        toggleCaptions();
+        NSCAssert(!captionsEnabled() && live,@"Closing captions keeps listening");
         gc_hide();
-        NSCAssert(!menuWatch && !timeout && !leftNotchAt, @"No timer after hiding");
+        NSCAssert(!timeout, @"No timer after hiding");
     }
 }
