@@ -1,5 +1,25 @@
 # Glance workspace measurements
 
+## Dashboard build 0.8.0
+
+The uncompressed app occupies 4.02 MiB. The app launched with capture off, a 328 × 38 point dashboard centered over the camera on a 1800 × 1169 point display, and a 17.8 MiB idle footprint in one vmmap sample. Caption windows are off at launch. Neither recognition model is included in that app size.
+
+### Small English model comparison
+
+Cells show median **CPU seconds / wall seconds / peak physical MiB** from three runs on this Mac with three CPU threads, no translation, no LLM, and no live capture. Each run includes loading the model. Lower is better. All three Glance transcripts were identical across builds 0.7.2 and 0.8.0.
+
+| English input | Glance TinyASR stream | Whisper Tiny.en whole file | Whisper Tiny.en rolling |
+| --- | ---: | ---: | ---: |
+| Fast speech | 2.44 / 1.22 / 131 | 1.20 / 0.44 / 126 | 8.34 / 2.93 / 132 |
+| Demo rescheduling | 2.12 / 1.09 / 147 | 0.92 / 0.34 / 124 | 7.12 / 2.49 / 132 |
+| JFK sample | 2.85 / 1.36 / 178 | 0.93 / 0.35 / 125 | 8.18 / 2.85 / 133 |
+
+The 30.7 MiB [Whisper Tiny.en Q5_1 weights](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny.en-q5_1.bin) were cheaper for a completed clip. Updating every second with the last five seconds of context used 2.9–3.4 times the CPU time of Glance’s stateful TinyASR stream. This is a comparison of two inference strategies. The rolling test repeated work and did not include reconciling the text. Other implementations and chunk sizes could differ. The clips are too few to estimate accuracy. On the synthetic planning clip TinyASR recognized the name Maya and Whisper produced “my of”.
+
+For reproduction, use the fast fixture below, the [whisper.cpp v1.8.2](https://github.com/ggml-org/whisper.cpp/tree/v1.8.2) sample at `samples/jfk.wav` and a macOS Alex voice at default speed saying “Let's move the demo from Tuesday to Thursday. I'll send Maya the updated version by five. Did you say fifteen percent or fifty percent?” Convert to mono 16 kHz PCM16. Run the Glance smoke command below with three threads. Build whisper.cpp in Release mode with Metal disabled, then measure `whisper-cli -m ggml-tiny.en-q5_1.bin -l en -t 3 -bs 4 -ng -nt -np -f clip.wav` with macOS time. For the rolling column pass each successive window as an additional `-f` argument in one process. Start at one second, advance one second at a time, include the final partial second and limit each window to five seconds.
+
+## Earlier workspace build 0.7.2
+
 One Apple silicon Mac, 24 GiB RAM, 12 logical CPUs. Measurements compare upstream `3a83786` with the workspace build. The default Adaptive setting chooses Fast on AC and Battery on battery power or in Low Power Mode when listening starts. Both use the original full decoder, including beam width 4. Battery changes thread count, without reducing draft frequency or search width.
 
 ## File recognition
