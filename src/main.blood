@@ -90,6 +90,9 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
     } else if e.kind == 26 && s.listening && !s.stopping {
         let words = recent(s, Mac.now(), e.arg)
         Mac.insert(words, cleanup_request(payload(), words))
+    } else if e.kind == 28 && s.listening && !s.stopping {
+        let words = recent(s, Mac.now(), e.arg)
+        if !words.is_empty() { Mac.export_text(words, false) }
     } else if e.kind == 27 && s.listening && !s.stopping {
         if expire(mut s, Mac.now(), e.arg) { display(mut s) }
     } else if e.kind == 8 {

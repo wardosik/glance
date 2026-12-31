@@ -49,7 +49,14 @@ static NSBezierPath *notchPath(NSRect bounds) {
     }
     if (_revealMenu) rect.size.height -= _menuHeight;
     [NSColor.blackColor setFill];
-    [notchPath(rect) fill];
+    NSBezierPath *shell = notchPath(rect);
+    [shell fill];
+    [NSGraphicsContext saveGraphicsState];
+    [shell addClip];
+    [[NSColor colorWithSRGBRed:.62 green:.59 blue:1 alpha:.24] setStroke];
+    shell.lineWidth = 1;
+    [shell stroke];
+    [NSGraphicsContext restoreGraphicsState];
     // Keep all controls outside the camera housing.
     CGFloat margin = shoulder + 24;
     CGFloat room = (NSWidth(rect)-_cameraWidth)/2 - margin;
@@ -69,18 +76,29 @@ static NSBezierPath *notchPath(NSRect bounds) {
             NSForegroundColorAttributeName:accent}];
         return;
     }
-    int bars[] = {4,9,15,10,5};
-    for (NSInteger i=0; i<5; i++) {
-        NSRect b = NSMakeRect(margin+4*i,mid-bars[i]*.5,2,bars[i]);
+    // Event-driven ink only. No display link or animated fake audio meter.
+    NSColor *mint = [NSColor colorWithSRGBRed:.40 green:.94 blue:.77 alpha:1];
+    NSColor *tint = [_mode isEqual:@"Preview"] ? accent : mint;
+    int bars[] = {4,8,13,6,17,11,5,9,4};
+    for (NSInteger i=0; i<9; i++) {
+        [[tint blendedColorWithFraction:i/8.0 ofColor:accent] setFill];
+        NSRect b = NSMakeRect(margin+3*i,mid-bars[i]*.5,2,bars[i]);
         [[NSBezierPath bezierPathWithRoundedRect:b xRadius:1 yRadius:1] fill];
     }
     NSDictionary *info = @{NSFontAttributeName:[NSFont systemFontOfSize:11 weight:NSFontWeightSemibold],
+                           NSForegroundColorAttributeName:tint};
+    NSString *title = _showHint ? @"↑ Scroll back" : _mode;
+    [title drawAtPoint:NSMakePoint(margin+34,mid-7) withAttributes:info];
+    if (_actionsVisible || !_languages.length) return;
+
+    // A compact language chip on the opposite side of the camera cutout.
+    NSDictionary *lang = @{NSFontAttributeName:[NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightSemibold],
                            NSForegroundColorAttributeName:accent};
-    [_mode drawAtPoint:NSMakePoint(margin+26,mid-7) withAttributes:info];
-    NSDictionary *lang = @{NSFontAttributeName:[NSFont systemFontOfSize:10 weight:NSFontWeightSemibold],
-                           NSKernAttributeName:@0.55,NSForegroundColorAttributeName:[NSColor colorWithWhite:.67 alpha:1]};
-    NSString *right = _showHint ? @"↑  Scroll back" : _languages;
-    [right drawAtPoint:NSMakePoint(NSWidth(rect)-margin-ceil([right sizeWithAttributes:lang].width),mid-6)
-             withAttributes:lang];
+    CGFloat width = ceil([_languages sizeWithAttributes:lang].width);
+    if (width+20 > room) return;
+    CGFloat x = NSWidth(rect)-margin-width-10;
+    [[accent colorWithAlphaComponent:.14] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x-10,mid-10,width+20,20) xRadius:10 yRadius:10] fill];
+    [_languages drawAtPoint:NSMakePoint(x,mid-7) withAttributes:lang];
 }
 @end

@@ -75,6 +75,15 @@
     [[NSBezierPath bezierPathWithRoundedRect:r xRadius:9 yRadius:9] fill];
     [accent setFill];
     CGFloat x = NSMinX(r)+10, y = NSMidY(r);
+    if (self.action == @selector(copyRecent:)) {
+        NSImage *image = [NSImage imageWithSystemSymbolName:@"doc.on.doc" accessibilityDescription:nil];
+        image = [image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[accent]]];
+        [image drawInRect:NSMakeRect(x,y-6,11,12)];
+        [self.title drawAtPoint:NSMakePoint(x+16,y-7)
+            withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:11 weight:NSFontWeightSemibold],
+                             NSForegroundColorAttributeName:accent}];
+        return;
+    }
     NSBezierPath *arrow = NSBezierPath.bezierPath;
     [arrow moveToPoint:NSMakePoint(x,y-3.5)];
     [arrow lineToPoint:NSMakePoint(x+5,y)];

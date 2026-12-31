@@ -6,7 +6,7 @@ typedef NS_ENUM(uint64_t, Action) {
     Quit, Toggle, Position, Language, Translate, Preview, CopyText, SaveText, Clear,
     Partial, Final, Translated, Stopped, Failed, Hide, TranslationFailed,
     AudioReady, LookBack, ReturnToLive, PreviousCaption = 21, NextCaption, AdvancePhrase, FinalWithTail,
-    ReviewExpired, Recall, ExpireHistory
+    ReviewExpired, Recall, ExpireHistory, CopyRecent
 };
 void post(Action action, uint64_t arg, NSString *text);
 static inline BOOL useMicrophone(void) {

@@ -168,21 +168,21 @@ static NSPopover *popover;
     [self.view addSubview:box];
 }
 - (void)loadView {
-    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0,0,354,463)];
+    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0,0,354,648)];
     self.view.wantsLayer = YES;
     self.view.layer.backgroundColor = rgb(0x15151a).CGColor;
     self.view.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     NSImageView *icon = [NSImageView imageViewWithImage:NSApp.applicationIconImage];
-    icon.frame = NSMakeRect(15,406,42,42);
+    icon.frame = NSMakeRect(15,591,42,42);
     [self.view addSubview:icon];
-    [self text:@"Glance" frame:NSMakeRect(63,427,125,19) size:15 color:0xf3f3f6];
-    _note = [self text:@"" frame:NSMakeRect(63,409,235,16) size:11 color:0xadadba];
-    MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(306,411,32,32) action:Quit];
+    [self text:@"Glance" frame:NSMakeRect(63,612,125,19) size:15 color:0xf3f3f6];
+    _note = [self text:@"" frame:NSMakeRect(63,594,235,16) size:11 color:0xadadba];
+    MenuAction *quit = [self button:@"" symbol:@"power" frame:NSMakeRect(306,596,32,32) action:Quit];
     quit.toolTip = @"Quit Glance";
     [quit setAccessibilityLabel:quit.toolTip];
-    _start = [self button:@"Start captions" symbol:@"waveform" frame:NSMakeRect(18,351,318,42) action:Toggle];
-    [self text:@"Placement" frame:NSMakeRect(16,313,140,18) size:13 color:0xe1e2e9];
-    _sample = [self button:@"Preview" symbol:@"eye" frame:NSMakeRect(258,308,86,28) action:Preview];
+    _start = [self button:@"Start captions" symbol:@"waveform" frame:NSMakeRect(18,536,318,42) action:Toggle];
+    [self text:@"Placement" frame:NSMakeRect(16,498,140,18) size:13 color:0xe1e2e9];
+    _sample = [self button:@"Preview" symbol:@"eye" frame:NSMakeRect(258,493,86,28) action:Preview];
     _placements = NSMutableArray.array;
     const NSUInteger order[] = {0,2,1,3};
     for (NSUInteger i=0; i<4; i++) {
@@ -194,17 +194,17 @@ static NSPopover *popover;
         b.target = self;
         b.action = @selector(act:);
         b.bordered = NO;
-        b.frame = NSMakeRect(18+81*i,236,75,67);
+        b.frame = NSMakeRect(18+81*i,421,75,67);
         [b setAccessibilityLabel:b.title];
         [b setAccessibilityRole:NSAccessibilityRadioButtonRole];
         [self.view addSubview:b];
         [_placements addObject:b];
     }
-    [self divider:219];
-    [self text:@"Spoken language" frame:NSMakeRect(16,185,132,18) size:13 color:0xe1e2e9];
-    _translationLabel = [self text:@"Translate to" frame:NSMakeRect(16,146,94,18) size:13 color:0xe1e2e9];
-    _languages = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,180,194,28)];
-    _targets = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,141,144,28)];
+    [self divider:404];
+    [self text:@"Spoken language" frame:NSMakeRect(16,370,132,18) size:13 color:0xe1e2e9];
+    _translationLabel = [self text:@"Translate to" frame:NSMakeRect(16,331,94,18) size:13 color:0xe1e2e9];
+    _languages = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,365,194,28)];
+    _targets = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,326,144,28)];
     for (NSPopUpButton *menu in @[_languages,_targets]) {
         menu.tag = Language;
         menu.target = self;
@@ -215,19 +215,15 @@ static NSPopover *popover;
     [_languages setAccessibilityLabel:@"Spoken language"];
     [_targets setAccessibilityLabel:@"Translation language"];
     [self fillMenu:_languages codes:speechCodes()];
-    _translate = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,143,40,25)];
+    _translate = [[NSSwitch alloc] initWithFrame:NSMakeRect(297,328,40,25)];
     _translate.controlSize = NSControlSizeSmall;
     _translate.tag = Translate;
     _translate.target = self;
     _translate.action = @selector(act:);
     [_translate setAccessibilityLabel:@"Show translation"];
     [self.view addSubview:_translate];
-    // Make room between model settings and transcript controls.
-    for (NSView *row in self.view.subviews)
-        [row setFrameOrigin:NSMakePoint(row.frame.origin.x,row.frame.origin.y+78)];
-    [self.view setFrameSize:NSMakeSize(354,541)];
-    [self text:@"Audio input" frame:NSMakeRect(16,185,128,18) size:13 color:0xe1e2e9];
-    _sourceMenu = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,180,194,28)];
+    [self text:@"Audio input" frame:NSMakeRect(16,292,128,18) size:13 color:0xe1e2e9];
+    _sourceMenu = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,287,194,28)];
     [_sourceMenu addItemsWithTitles:@[@"System audio", @"Microphone"]];
     [_sourceMenu selectItemAtIndex:useMicrophone()];
     _sourceMenu.font = [NSFont systemFontOfSize:12];
@@ -235,8 +231,8 @@ static NSPopover *popover;
     _sourceMenu.target = self;
     _sourceMenu.action = @selector(changeInput:);
     [self.view addSubview:_sourceMenu];
-    [self text:@"Recognition" frame:NSMakeRect(16,146,128,18) size:13 color:0xe1e2e9];
-    _engine = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,141,194,28)];
+    [self text:@"Recognition" frame:NSMakeRect(16,253,128,18) size:13 color:0xe1e2e9];
+    _engine = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,248,194,28)];
     [_engine addItemsWithTitles:@[@"TinyASR · Eco", @"TinyASR · Fast drafts"]];
     _engine.font = [NSFont systemFontOfSize:12];
     [_engine selectItemAtIndex:[NSUserDefaults.standardUserDefaults boolForKey:@"FastDrafts"]];
@@ -245,19 +241,16 @@ static NSPopover *popover;
     _engine.target = self;
     _engine.action = @selector(changeEngine:);
     [self.view addSubview:_engine];
-    for (NSView *row in self.view.subviews)
-        [row setFrameOrigin:NSMakePoint(row.frame.origin.x,row.frame.origin.y+107)];
-    [self.view setFrameSize:NSMakeSize(354,648)];
     [self text:@"Cleanup model" frame:NSMakeRect(16,215,128,18) size:13 color:0xe1e2e9];
     _models = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,210,194,28)];
     _models.font = [NSFont systemFontOfSize:12];
     [_models setAccessibilityLabel:@"Optional Ollama cleanup model"];
-    _models.toolTip = @"Only ⌥⌘V sends recent text to your Ollama server. Verbatim skips the model.";
+    _models.toolTip = @"Only ⌥⇧V sends recent text to your Ollama server. Verbatim skips the model.";
     _models.target = self;
     _models.action = @selector(changeModel:);
     [self.view addSubview:_models];
     [self populateModels:@[]];
-    _recallLabel = [self text:@"Insert  ⌥⌘V" frame:NSMakeRect(16,176,136,18) size:13 color:0xe1e2e9];
+    _recallLabel = [self text:@"Insert  ⌥⇧V" frame:NSMakeRect(16,176,136,18) size:13 color:0xe1e2e9];
     _duration = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,171,194,28)];
     [_duration addItemsWithTitles:@[@"Last 30 seconds",@"Last minute",@"Last 2 minutes"]];
     [_duration selectItemAtIndex:recallSeconds()/60];
@@ -286,7 +279,7 @@ static NSPopover *popover;
 }
 - (void)populateModels:(NSArray *)names {
     [_models removeAllItems];
-    [_models addItemWithTitle:@"Verbatim · No AI"];
+    [_models addItemWithTitle:@"Verbatim · No cleanup"];
     for (NSString *name in names) {
         [_models addItemWithTitle:name];
         _models.lastItem.representedObject = name;
@@ -513,7 +506,7 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
     controls.history.toolTip = controls.history.active ? @"Jump to the newest words." :
         @"Pause the words while Glance keeps listening. Tap the shortcut to toggle or hold for a quick pause.";
     controls.history.needsDisplay = YES;
-    controls.recallLabel.stringValue = live && !recallAvailable() ? @"Shortcut busy" : @"Insert  ⌥⌘V";
+    controls.recallLabel.stringValue = live && !recallAvailable() ? @"Shortcut busy" : @"Insert  ⌥⇧V";
     controls.rolling.enabled = controls.duration.enabled = !live && !starting && !finishing;
     controls.sourceMenu.enabled = controls.engine.enabled = controls.sample.enabled = !live && !starting;
     for (LayoutChoice *b in controls.placements) {

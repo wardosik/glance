@@ -198,11 +198,17 @@ static void testFastSpeech(void) {
             NSPoint center = NSMakePoint(NSMidX(frame),NSMidY(frame));
             revealMenuAt(center,0);
             NSCAssert(surface.showHint && !surface.revealMenu && liveButton.hidden,@"Hint on hover");
+            NSCAssert(!copyButton.hidden,@"Recall on hover");
+            snap(panel.contentView,@"build/recall.png");
+            [copyButton performClick:nil];
+            NSCAssert([events.lastObject[0] integerValue]==CopyRecent &&
+                      [events.lastObject[1] integerValue]==recallSeconds()*1000,@"Copy the selected window");
+            [events removeAllObjects];
             sendTick(1);
             NSCAssert(events.count==1 && [events[0][0] integerValue]==PreviousCaption && [events[0][1] integerValue]==1,@"Previous phrase");
             [events removeAllObjects];
             revealMenuAt(center,NSEventModifierFlagOption);
-            NSCAssert(panel.ignoresMouseEvents && !surface.showHint,@"Option passes through");
+            NSCAssert(panel.ignoresMouseEvents && copyButton.hidden && !surface.showHint,@"Option passes through");
             revealMenuAt(center,0);
             NSCAssert(!panel.ignoresMouseEvents,@"Notch restored");
         }

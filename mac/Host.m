@@ -13,7 +13,7 @@
 typedef struct { uint64_t kind, arg; } Event;
 static NSStatusItem *item;
 static CaptionPanel *panel;
-static LiveButton *liveButton;
+static LiveButton *liveButton, *copyButton;
 static NSTimer *advance;
 static uint64_t displayedIndex, seenAt;
 static BOOL hasPhrase;
@@ -38,7 +38,7 @@ static BOOL live, starting, finishing, bilingual, blockedShortcut;
 static NSUInteger position, language, lineCount;
 static NSScreen *screen;
 static EventHotKeyRef hotKey, historyKey, recallKey;
-static NSTimer *expiry;
+static NSTimer *expiry, *copyFeedback;
 static BOOL recallDown;
 static NSURLSessionDataTask *pendingCleanup;
 BOOL recallAvailable(void) { return recallKey != NULL; }
@@ -88,6 +88,7 @@ static NSView *viewport(NSTextField *field) {
 @interface LiveAction : NSObject
 @end
 @implementation LiveAction
++ (void)copyRecent:(id)sender { post(CopyRecent,recallSeconds()*1000,nil); }
 + (void)jump:(id)sender { post(ReturnToLive,0,nil); }
 @end
 
@@ -121,6 +122,12 @@ static void preparePanel(void) {
     liveButton.toolTip = @"Return to live captions";
     [liveButton setAccessibilityLabel:liveButton.toolTip];
     [surface addSubview:liveButton];
+    copyButton = [LiveButton buttonWithTitle:@"" target:LiveAction.class action:@selector(copyRecent:)];
+    copyButton.bordered = NO;
+    copyButton.hidden = YES;
+    copyButton.toolTip = @"Copy recent speech without AI cleanup";
+    [copyButton setAccessibilityLabel:copyButton.toolTip];
+    [surface addSubview:copyButton];
     original = label(19,NSColor.whiteColor);
     translation = label(17,[NSColor colorWithSRGBRed:0.76 green:0.74 blue:1.0 alpha:1]);
     primaryHeight = sampleHeight(original,@"A\nA");
@@ -154,6 +161,13 @@ static void revealMenuAt(NSPoint cursor, NSEventModifierFlags flags) {
     BOOL reveal = bypass && cameraInset > 0 && cursor.y >= NSMaxY(panel.frame)-cameraInset;
     if (surface.docked) panel.ignoresMouseEvents = !panel.scrollEnabled || bypass;
     liveButton.hidden = !surface.docked || !reading || reveal;
+    BOOL hover = inside && !bypass && panel.scrollEnabled && !reading && surface.docked &&
+        (NSWidth(surface.bounds)-surface.cameraWidth)/2 > shoulder + 128;
+    copyButton.hidden = !hover;
+    if (surface.actionsVisible != hover) {
+        surface.actionsVisible = hover;
+        surface.needsDisplay = YES;
+    }
     BOOL hint = inside && !bypass && panel.scrollEnabled && !reading && (reviewState & CanRewind);
     if (surface.showHint != hint || surface.revealMenu != reveal) {
         if (surface.revealMenu != reveal) [panel invalidateShadow];
@@ -179,11 +193,15 @@ static void watchMenu(BOOL enabled) {
         [menuWatch invalidate];
         menuWatch = nil;
         surface.revealMenu = surface.showHint = NO;
-        liveButton.hidden = YES;
+        liveButton.hidden = copyButton.hidden = YES;
+        surface.actionsVisible = NO;
     } else {
         revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags);
-        if (!menuWatch) menuWatch = [NSTimer scheduledTimerWithTimeInterval:0.055 repeats:YES
-            block:^(NSTimer *timer) { revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags); }];
+        if (!menuWatch) {
+            menuWatch = [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES
+                block:^(NSTimer *timer) { revealMenuAt(NSEvent.mouseLocation,NSEvent.modifierFlags); }];
+            menuWatch.tolerance = .015;
+        }
     }
 }
 
@@ -266,7 +284,9 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     panel.scrollEnabled = dock && hasPhrase && live;
     panel.ignoresMouseEvents = layout != 3 && !panel.scrollEnabled;
     liveButton.frame = NSMakeRect(NSWidth(frame)-shoulder-24-64,h+floor((inset-30)/2),66,30);
-    surface.mode = reading ? @"Paused" : starting ? @"Glance" : !live ? @"Preview" : @"Live";
+    copyButton.frame = NSMakeRect(NSMaxX(liveButton.frame)-94,NSMinY(liveButton.frame),94,30);
+    if (!copyFeedback) copyButton.title = [NSString stringWithFormat:@"Copy %lus",(unsigned long)recallSeconds()];
+    surface.mode = reading ? @"Paused" : starting ? @"Glance" : !live ? @"Preview" : useMicrophone() ? @"Microphone" : @"System";
     LanguageChoice *choice = LanguageChoice.current;
     NSString *from = [choice.source isEqual:@"auto"] ? (rtl ? @"HE" : @"EN") : speechBase(choice.source).uppercaseString;
     NSString *to = [choice.target componentsSeparatedByString:@"-"].firstObject.uppercaseString;
@@ -531,7 +551,7 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
             item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? (useMicrophone() ? @"Glance · Microphone" : @"Glance · Listening to system audio") : @"Glance · Live captions";
             if (preparing || recording) render(preparing ? @"Starting…" : (useMicrophone() ? @"Listening to microphone…" : @"Listening to system audio…"), @"",NO,layout,showTranslation);
             if (recording) {
-                if (RegisterEventHotKey(kVK_ANSI_V,optionKey|cmdKey,(EventHotKeyID){'Glnc',3},
+                if (RegisterEventHotKey(kVK_ANSI_V,optionKey|shiftKey,(EventHotKeyID){'Glnc',3},
                                         GetApplicationEventTarget(),0,&recallKey) != noErr) recallKey = NULL;
                 if (gc_rolling()) {
                     expiry = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
@@ -620,8 +640,17 @@ void gc_export(BYTES(bytes),bool save) {
         NSString *text = string(bytes,bytesLen);
         if (!save) {
             [NSPasteboard.generalPasteboard clearContents];
-            if ([NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString])
+            if ([NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString]) {
                 confirmCopy();
+                if (!copyButton.hidden) {
+                    [copyFeedback invalidate];
+                    copyButton.title = @"Copied";
+                    copyFeedback = [NSTimer scheduledTimerWithTimeInterval:1.2 repeats:NO block:^(NSTimer *timer) {
+                        copyFeedback = nil;
+                        copyButton.title = [NSString stringWithFormat:@"Copy %lus",(unsigned long)recallSeconds()];
+                    }];
+                }
+            }
             else alert(@"Couldn’t copy the transcript. Try Save instead.");
             return;
         }
