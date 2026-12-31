@@ -261,6 +261,7 @@ int main() {
         NSCAssert(([localNames(@{@"models":@[@{@"name":@"tiny"},@{@"name":@"remote:cloud"},
             @{@"name":@"alias",@"remote_host":@"elsewhere"}]}) isEqual:@[@"tiny"]]),@"Exclude remote models");
         prepareControls();
+        NSCAssert(controls.sourceMenu.numberOfItems == 2 && controls.engine.numberOfItems == 2,@"Input and recognition choices");
         NSCAssert(!selectedModel(),@"Raw recall by default");
         [controls populateModels:@[@"tiny"]];
         [controls.models selectItemAtIndex:1];
@@ -323,6 +324,8 @@ int main() {
         live = YES;
         testWordIntervals();
         testFastSpeech();
+        [choice chooseSource:@"en"];
+        choice.target = @"he";
         for (NSUInteger layout = 0; layout < 4; layout++) {
             NSString *question = @"Could we move the meeting to Thursday?";
             render(question,@"",YES,layout,YES);
