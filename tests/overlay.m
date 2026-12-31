@@ -249,7 +249,14 @@ int main() {
             NSCAssert(speechPack(source).length,@"Every source maps to a pack");
             if (![source isEqual:@"en"]) NSCAssert(translationRoute(source,@"en").count == 1,@"Every source can translate to English");
         }
+        NSCAssert(([localNames(@{@"models":@[@{@"name":@"tiny"},@{@"name":@"remote:cloud"},
+            @{@"name":@"alias",@"remote_host":@"elsewhere"}]}) isEqual:@[@"tiny"]]),@"Exclude remote models");
         prepareControls();
+        NSCAssert(!selectedModel(),@"Raw recall by default");
+        [controls populateModels:@[@"tiny"]];
+        [controls.models selectItemAtIndex:1];
+        NSCAssert([selectedModel() isEqual:@"tiny"],@"Model picker");
+        [controls.models selectItemAtIndex:0];
         NSWindow *p=[[NSWindow alloc] initWithContentRect:controls.view.bounds styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
         p.contentView=controls.view;
         updateControls(NO,NO,NO,YES,NO,0,2,YES,0,NO);

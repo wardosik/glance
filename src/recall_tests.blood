@@ -26,3 +26,11 @@ test "rolling history keeps a valid paused cursor and expires on silence" {
     assert expire(mut s, 36000, 30000)
     assert s.held.text.is_empty() && !s.reviewing && s.listening
 }
+
+test "verbatim never invokes a model and cleanup escapes speech as data" {
+    assert cleanup_request("", "Hi").is_empty()
+    assert cleanup_request("local", "").is_empty()
+    let json = cleanup_request("local", "She said \"hello\".")
+    assert json.contains("\\\"hello\\\"")
+    assert json.contains("\"keep_alive\":0")
+}

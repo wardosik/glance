@@ -36,6 +36,10 @@ static inline NSUInteger recallSeconds(void) {
 }
 bool gc_rolling(void);
 BOOL recallAvailable(void);
+NSArray *localNames(NSDictionary *json);
+void listModels(void (^done)(NSArray *));
+NSURLSessionDataTask *cleanSpeech(NSData *data, void (^done)(NSString *));
+NSString *selectedModel(void);
 void prepareControls(void);
 void confirmCopy(void);
 void showControls(NSButton *anchor);

@@ -128,7 +128,7 @@ static NSPopover *popover;
 @property NSTextField *note, *summary, *translationLabel;
 @property NSSwitch *translate;
 @property NSPopUpButton *languages, *targets, *engine, *sourceMenu;
-@property NSPopUpButton *duration;
+@property NSPopUpButton *duration, *models;
 @property NSButton *rolling;
 @property NSTextField *recallLabel;
 @property LanguageDownload *download;
@@ -246,8 +246,17 @@ static NSPopover *popover;
     _engine.action = @selector(changeEngine:);
     [self.view addSubview:_engine];
     for (NSView *row in self.view.subviews)
-        [row setFrameOrigin:NSMakePoint(row.frame.origin.x,row.frame.origin.y+68)];
-    [self.view setFrameSize:NSMakeSize(354,609)];
+        [row setFrameOrigin:NSMakePoint(row.frame.origin.x,row.frame.origin.y+107)];
+    [self.view setFrameSize:NSMakeSize(354,648)];
+    [self text:@"Cleanup model" frame:NSMakeRect(16,215,128,18) size:13 color:0xe1e2e9];
+    _models = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,210,194,28)];
+    _models.font = [NSFont systemFontOfSize:12];
+    [_models setAccessibilityLabel:@"Optional Ollama cleanup model"];
+    _models.toolTip = @"Only ⌥⌘V sends recent text to your Ollama server. Verbatim skips the model.";
+    _models.target = self;
+    _models.action = @selector(changeModel:);
+    [self.view addSubview:_models];
+    [self populateModels:@[]];
     _recallLabel = [self text:@"Insert  ⌥⌘V" frame:NSMakeRect(16,176,136,18) size:13 color:0xe1e2e9];
     _duration = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,171,194,28)];
     [_duration addItemsWithTitles:@[@"Last 30 seconds",@"Last minute",@"Last 2 minutes"]];
@@ -274,6 +283,31 @@ static NSPopover *popover;
     _clipButton = [self button:@"Copy" symbol:@"doc.on.doc" frame:NSMakeRect(10,12,84,30) action:CopyText];
     _save = [self button:@"Save…" symbol:@"square.and.arrow.down" frame:NSMakeRect(99,12,82,30) action:SaveText];
     _clear = [self button:@"Clear" symbol:@"trash" frame:NSMakeRect(252,12,92,30) action:Clear];
+}
+- (void)populateModels:(NSArray *)names {
+    [_models removeAllItems];
+    [_models addItemWithTitle:@"Verbatim · No AI"];
+    for (NSString *name in names) {
+        [_models addItemWithTitle:name];
+        _models.lastItem.representedObject = name;
+    }
+    [_models.menu addItem:NSMenuItem.separatorItem];
+    [_models addItemWithTitle:@"Find Ollama models…"];
+    _models.lastItem.tag = 1;
+    [_models selectItemAtIndex:0];
+}
+- (void)changeModel:(NSPopUpButton *)sender {
+    if (sender.selectedItem.tag != 1) return;
+    [sender selectItemAtIndex:0];
+    sender.enabled = NO;
+    [self populateModels:@[]];
+    [sender itemAtIndex:0].title = @"Checking Ollama…";
+    listModels(^(NSArray *names) {
+        [self populateModels:names];
+        sender.enabled = YES;
+        if (!names.count) [sender itemAtIndex:0].title = names ? @"No models · Verbatim" : @"Offline · Verbatim";
+        else if (popover.shown) [sender performClick:nil];
+    });
 }
 - (void)changeRecall:(id)sender {
     NSInteger seconds[] = {30,60,120};
@@ -417,6 +451,7 @@ static NSPopover *popover;
 @end
 
 static Controls *controls;
+NSString *selectedModel(void) { return controls.models.selectedItem.representedObject; }
 
 BOOL languagesReady(void) {
     if (controls.download) return NO;

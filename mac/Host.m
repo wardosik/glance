@@ -40,6 +40,7 @@ static NSScreen *screen;
 static EventHotKeyRef hotKey, historyKey, recallKey;
 static NSTimer *expiry;
 static BOOL recallDown;
+static NSURLSessionDataTask *pendingCleanup;
 BOOL recallAvailable(void) { return recallKey != NULL; }
 bool gc_rolling(void) { return [NSUserDefaults.standardUserDefaults boolForKey:@"RollingHistory"]; }
 
@@ -395,7 +396,7 @@ static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user)
         || key.signature != 'Glnc') return eventNotHandledErr;
     BOOL down = GetEventKind(event) == kEventHotKeyPressed;
     if (key.id == 3) {
-        if (down && !recallDown) post(Recall,recallSeconds()*1000,nil);
+        if (down && !recallDown) post(Recall,recallSeconds()*1000,selectedModel());
         recallDown = down;
     } else if (key.id == 2) {
         // Tap to latch a pause. A long press is a temporary peek.
@@ -550,6 +551,10 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
                 historyKey = NULL;
             }
         }
+        if (stopping || !recording) {
+            [pendingCleanup cancel];
+            pendingCleanup = nil;
+        }
         if (finishing != stopping && stopping) gc_hide();
         if (position != layout || language != lang || bilingual != showTranslation) {
             LanguageChoice.current.enabled = showTranslation;
@@ -651,24 +656,47 @@ static id insertionTarget(void) {
     return field;
 }
 
-void gc_insert(BYTES(bytes)) {
+static void offerCopy(NSString *text, NSString *reason) {
+    NSAlert *a = NSAlert.new;
+    a.messageText = @"Couldn’t insert recent speech";
+    a.informativeText = reason;
+    [a addButtonWithTitle:@"Cancel"];
+    [a addButtonWithTitle:@"Copy"];
+    [NSApp activate];
+    if ([a runModal] == NSAlertSecondButtonReturn) {
+        [NSPasteboard.generalPasteboard clearContents];
+        [NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString];
+    }
+}
+
+static void insertWords(id field, NSString *text) {
+    if (AXUIElementSetAttributeValue((__bridge AXUIElementRef)field,kAXSelectedTextAttribute,
+                                    (__bridge CFStringRef)text) != kAXErrorSuccess)
+        offerCopy(text,@"This field doesn’t support direct insertion.");
+}
+
+void gc_insert(BYTES(bytes),BYTES(request)) {
     @autoreleasepool {
-        if (!bytesLen) { NSBeep(); return; }
+        if (!bytesLen || pendingCleanup) { NSBeep(); return; }
         NSString *text = string(bytes,bytesLen);
         id field = insertionTarget();
-        if (!field || AXUIElementSetAttributeValue((__bridge AXUIElementRef)field,kAXSelectedTextAttribute,
-                                                    (__bridge CFStringRef)text) != kAXErrorSuccess) {
-            NSAlert *a = NSAlert.new;
-            a.messageText = @"Couldn’t insert recent speech";
-            a.informativeText = AXIsProcessTrusted() ? @"Choose an editable text field, or copy the words instead." :
-                @"Allow Glance under Privacy & Security → Accessibility for direct insertion, or copy the words instead.";
-            [a addButtonWithTitle:@"Cancel"];
-            [a addButtonWithTitle:@"Copy"];
-            [NSApp activate];
-            if ([a runModal] == NSAlertSecondButtonReturn) {
-                [NSPasteboard.generalPasteboard clearContents];
-                [NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString];
-            }
+        if (!field) {
+            offerCopy(text,AXIsProcessTrusted() ? @"Choose an editable text field, or copy the original words instead." :
+                @"Allow Glance under Privacy & Security → Accessibility for direct insertion, or copy the original words instead.");
+            return;
         }
+        if (!requestLen) { insertWords(field,text); return; }
+        id selection = attribute((__bridge AXUIElementRef)field,kAXSelectedTextRangeAttribute);
+        __block __weak NSURLSessionDataTask *task;
+        task = cleanSpeech([NSData dataWithBytes:request length:requestLen],^(NSString *result) {
+            if (!pendingCleanup || task != pendingCleanup) return;
+            pendingCleanup = nil;
+            if (!result.length) offerCopy(text,@"Ollama couldn’t clean up this text. Copy the original words instead.");
+            else if (![field isEqual:insertionTarget()] ||
+                     ![selection isEqual:attribute((__bridge AXUIElementRef)field,kAXSelectedTextRangeAttribute)])
+                offerCopy(result,@"The cursor moved while Ollama was working. Copy the result instead.");
+            else insertWords(field,result);
+        });
+        pendingCleanup = task;
     }
 }
