@@ -128,6 +128,9 @@ static NSPopover *popover;
 @property NSTextField *note, *summary, *translationLabel;
 @property NSSwitch *translate;
 @property NSPopUpButton *languages, *targets, *engine, *sourceMenu;
+@property NSPopUpButton *duration;
+@property NSButton *rolling;
+@property NSTextField *recallLabel;
 @property LanguageDownload *download;
 @property NSTimer *progressTimer;
 @property NSString *downloadError, *menuSource, *idleNote, *idleShortcut;
@@ -242,6 +245,23 @@ static NSPopover *popover;
     _engine.target = self;
     _engine.action = @selector(changeEngine:);
     [self.view addSubview:_engine];
+    for (NSView *row in self.view.subviews)
+        [row setFrameOrigin:NSMakePoint(row.frame.origin.x,row.frame.origin.y+68)];
+    [self.view setFrameSize:NSMakeSize(354,609)];
+    _recallLabel = [self text:@"Insert  ⌥⌘V" frame:NSMakeRect(16,176,136,18) size:13 color:0xe1e2e9];
+    _duration = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,171,194,28)];
+    [_duration addItemsWithTitles:@[@"Last 30 seconds",@"Last minute",@"Last 2 minutes"]];
+    [_duration selectItemAtIndex:recallSeconds()/60];
+    _duration.font = [NSFont systemFontOfSize:12];
+    [_duration setAccessibilityLabel:@"Insert recent speech at cursor"];
+    _duration.target = self;
+    _duration.action = @selector(changeRecall:);
+    [self.view addSubview:_duration];
+    _rolling = [NSButton checkboxWithTitle:@"Keep only this window · Clear on stop" target:self action:@selector(changeRecall:)];
+    _rolling.frame = NSMakeRect(17,142,320,23);
+    _rolling.font = [NSFont systemFontOfSize:12];
+    _rolling.state = gc_rolling();
+    [self.view addSubview:_rolling];
     _previous = [self button:@"" symbol:@"chevron.left" frame:NSMakeRect(18,96,36,35) action:PreviousCaption];
     _previous.toolTip = @"Previous phrase";
     [_previous setAccessibilityLabel:_previous.toolTip];
@@ -254,6 +274,11 @@ static NSPopover *popover;
     _clipButton = [self button:@"Copy" symbol:@"doc.on.doc" frame:NSMakeRect(10,12,84,30) action:CopyText];
     _save = [self button:@"Save…" symbol:@"square.and.arrow.down" frame:NSMakeRect(99,12,82,30) action:SaveText];
     _clear = [self button:@"Clear" symbol:@"trash" frame:NSMakeRect(252,12,92,30) action:Clear];
+}
+- (void)changeRecall:(id)sender {
+    NSInteger seconds[] = {30,60,120};
+    [NSUserDefaults.standardUserDefaults setInteger:seconds[_duration.indexOfSelectedItem] forKey:@"RecallSeconds"];
+    [NSUserDefaults.standardUserDefaults setBool:_rolling.state == NSControlStateValueOn forKey:@"RollingHistory"];
 }
 - (void)changeInput:(NSPopUpButton *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.indexOfSelectedItem == 1 forKey:@"Microphone"];
@@ -453,6 +478,8 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
     controls.history.toolTip = controls.history.active ? @"Jump to the newest words." :
         @"Pause the words while Glance keeps listening. Tap the shortcut to toggle or hold for a quick pause.";
     controls.history.needsDisplay = YES;
+    controls.recallLabel.stringValue = live && !recallAvailable() ? @"Shortcut busy" : @"Insert  ⌥⌘V";
+    controls.rolling.enabled = controls.duration.enabled = !live && !starting && !finishing;
     controls.sourceMenu.enabled = controls.engine.enabled = controls.sample.enabled = !live && !starting;
     for (LayoutChoice *b in controls.placements) {
         b.state = b.location == pos;

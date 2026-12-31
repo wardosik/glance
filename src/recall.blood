@@ -1,0 +1,41 @@
+namespace glance
+
+// A line is one unit, dated by its last recognition change. Include the
+// current draft once, even if the reader is paused several phrases back.
+priv fn first_recent(s: Session, now: u64, window: u64) -> u64 {
+    let i = s.lines.len()
+    while i > 0 {
+        let time = s.lines[i - 1].updated
+        if now > time && now - time > window { break }
+        i -= 1
+    }
+    i
+}
+
+priv fn recent(s: Session, now: u64, window: u64) -> str {
+    let parts: Vec<str> = []
+    for i in first_recent(s, now, window)..s.lines.len() {
+        parts.push(s.lines[i].text.clone())
+    }
+    std.text.join(parts, " ")
+}
+
+// Only the opt-in rolling session discards history. Keep translation IDs
+// stable across compaction. Release a paused snapshot when it ages out.
+priv fn expire(mut s: Session, now: u64, window: u64) -> bool {
+    let count = first_recent(s, now, window)
+    if count == 0 { return false }
+    if count == s.lines.len() {
+        reset(mut s)
+        return true
+    }
+    s.lines = s.lines.slice(count, s.lines.len())
+    s.committed -= std.num.min(count, s.committed)
+    if s.cursor >= count {
+        s.cursor -= count
+        return false
+    }
+    s.held = Line {}
+    resume(mut s, now)
+    true
+}

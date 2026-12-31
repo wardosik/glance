@@ -1,0 +1,28 @@
+namespace glance
+
+test "recall includes corrected draft once and ignores translated text" {
+    let s = Session {}
+    let _ = feed(mut s, "Old", 0, true, 1)
+    let _ = feed(mut s, "Hello", 0, true, 1000)
+    let _ = translated(mut s, s.lines[1].id, "Hola", 1500)
+    let _ = feed(mut s, "from", 0, false, 3000)
+    let _ = feed(mut s, "from London", 0, false, 4000)
+    assert recent(s, 31000, 30000) == "Hello from London"
+    assert recent(s, 34001, 30000).is_empty()
+    assert expire(mut s, 31000, 30000)
+    assert s.committed == 1
+    assert transcript(s) == "Hello\nHola\n"
+    assert expire(mut s, 34001, 30000)
+    assert s.lines.is_empty() && !s.visible
+}
+
+test "rolling history keeps a valid paused cursor and expires on silence" {
+    let s = Session { listening: true }
+    let _ = feed(mut s, "First", 0, true, 1000)
+    let _ = feed(mut s, "Second", 0, true, 5000)
+    hold(mut s, 1)
+    assert !expire(mut s, 32000, 30000)
+    assert s.cursor == 0 && s.reviewing && s.held.text == "Second"
+    assert expire(mut s, 36000, 30000)
+    assert s.held.text.is_empty() && !s.reviewing && s.listening
+}

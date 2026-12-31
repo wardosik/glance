@@ -6,7 +6,7 @@ typedef NS_ENUM(uint64_t, Action) {
     Quit, Toggle, Position, Language, Translate, Preview, CopyText, SaveText, Clear,
     Partial, Final, Translated, Stopped, Failed, Hide, TranslationFailed,
     AudioReady, LookBack, ReturnToLive, PreviousCaption = 21, NextCaption, AdvancePhrase, FinalWithTail,
-    ReviewExpired
+    ReviewExpired, Recall, ExpireHistory
 };
 void post(Action action, uint64_t arg, NSString *text);
 NSString *resource(NSString *relative);
@@ -30,6 +30,12 @@ int smokeTest(NSString *path, NSUInteger language);
 typedef NS_OPTIONS(NSUInteger, ReviewState) {
     CanPause = 1, Paused = 2, CanRewind = 4, CanAdvance = 8, ScrollReview = 16
 };
+static inline NSUInteger recallSeconds(void) {
+    NSInteger n = [NSUserDefaults.standardUserDefaults integerForKey:@"RecallSeconds"];
+    return n == 60 || n == 120 ? n : 30;
+}
+bool gc_rolling(void);
+BOOL recallAvailable(void);
 void prepareControls(void);
 void confirmCopy(void);
 void showControls(NSButton *anchor);

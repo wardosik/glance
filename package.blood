@@ -10,7 +10,7 @@ Package {
             include_dirs: ["mac", ".deps/tinyasr/include"]
             lib_dirs: ["build", ".deps/tinyasr/target/release"]
             c_flags: ["-fobjc-arc"]
-            frameworks: ["AppKit", "Foundation", "AVFoundation", "CoreAudio", "AudioToolbox", "Carbon", "Accelerate", "QuartzCore", "Security"]
+            frameworks: ["ApplicationServices", "AppKit", "Foundation", "AVFoundation", "CoreAudio", "AudioToolbox", "Carbon", "Accelerate", "QuartzCore", "Security"]
             libs: ["tinyasr", "glancemt", "c++", "z"]
         }
     }

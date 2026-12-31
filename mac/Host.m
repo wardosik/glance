@@ -7,6 +7,7 @@
 #import "Phrases.h"
 #import "Notch.h"
 #import <Carbon/Carbon.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <QuartzCore/QuartzCore.h>
 
 typedef struct { uint64_t kind, arg; } Event;
@@ -36,7 +37,11 @@ static NSData *payload;
 static BOOL live, starting, finishing, bilingual, blockedShortcut;
 static NSUInteger position, language, lineCount;
 static NSScreen *screen;
-static EventHotKeyRef hotKey, historyKey;
+static EventHotKeyRef hotKey, historyKey, recallKey;
+static NSTimer *expiry;
+static BOOL recallDown;
+BOOL recallAvailable(void) { return recallKey != NULL; }
+bool gc_rolling(void) { return [NSUserDefaults.standardUserDefaults boolForKey:@"RollingHistory"]; }
 
 #define BYTES(x) const uint8_t *x, size_t x##Len
 static NSString *string(const uint8_t *b, size_t n) {
@@ -389,7 +394,10 @@ static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user)
     if (GetEventParameter(event,kEventParamDirectObject,typeEventHotKeyID,NULL,sizeof(key),NULL,&key)
         || key.signature != 'Glnc') return eventNotHandledErr;
     BOOL down = GetEventKind(event) == kEventHotKeyPressed;
-    if (key.id == 2) {
+    if (key.id == 3) {
+        if (down && !recallDown) post(Recall,recallSeconds()*1000,nil);
+        recallDown = down;
+    } else if (key.id == 2) {
         // Tap to latch a pause. A long press is a temporary peek.
         if (down && pressed == 0) {
             pressed = reading ? -1 : NSProcessInfo.processInfo.systemUptime;
@@ -522,11 +530,23 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
             item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? (useMicrophone() ? @"Glance · Microphone" : @"Glance · Listening to system audio") : @"Glance · Live captions";
             if (preparing || recording) render(preparing ? @"Starting…" : (useMicrophone() ? @"Listening to microphone…" : @"Listening to system audio…"), @"",NO,layout,showTranslation);
             if (recording) {
+                if (RegisterEventHotKey(kVK_ANSI_V,optionKey|cmdKey,(EventHotKeyID){'Glnc',3},
+                                        GetApplicationEventTarget(),0,&recallKey) != noErr) recallKey = NULL;
+                if (gc_rolling()) {
+                    expiry = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
+                        post(ExpireHistory,recallSeconds()*1000,nil);
+                    }];
+                }
                 if (RegisterEventHotKey(kVK_ANSI_B,optionKey|cmdKey,(EventHotKeyID){'Glnc',2},
                                         GetApplicationEventTarget(),0,&historyKey) != noErr) historyKey = NULL;
-            } else if (historyKey) {
+            } else {
+                [expiry invalidate];
+                expiry = nil;
+                if (recallKey) UnregisterEventHotKey(recallKey);
+                recallKey = NULL;
+                recallDown = NO;
                 pressed = 0;
-                UnregisterEventHotKey(historyKey);
+                if (historyKey) UnregisterEventHotKey(historyKey);
                 historyKey = NULL;
             }
         }
@@ -607,6 +627,48 @@ void gc_export(BYTES(bytes),bool save) {
             NSError *error = nil;
             if (![text writeToURL:dialog.URL atomically:YES encoding:NSUTF8StringEncoding error:&error])
                 alert(error.localizedDescription);
+        }
+    }
+}
+
+// Write selected text directly. No synthetic submit key or clipboard history.
+static id attribute(AXUIElementRef element, CFStringRef name) {
+    CFTypeRef value = NULL;
+    if (element) AXUIElementCopyAttributeValue(element,name,&value);
+    return CFBridgingRelease(value);
+}
+
+static id insertionTarget(void) {
+    NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
+    if (!app || app.processIdentifier == getpid() || !AXIsProcessTrusted()) return nil;
+    AXUIElementRef owner = AXUIElementCreateApplication(app.processIdentifier);
+    id field = attribute(owner,kAXFocusedUIElementAttribute);
+    CFRelease(owner);
+    AXUIElementRef ref = (__bridge AXUIElementRef)field;
+    Boolean writable = false;
+    if (!ref || [attribute(ref,kAXSubroleAttribute) isEqual:@"AXSecureTextField"] ||
+        AXUIElementIsAttributeSettable(ref,kAXSelectedTextAttribute,&writable) || !writable) return nil;
+    return field;
+}
+
+void gc_insert(BYTES(bytes)) {
+    @autoreleasepool {
+        if (!bytesLen) { NSBeep(); return; }
+        NSString *text = string(bytes,bytesLen);
+        id field = insertionTarget();
+        if (!field || AXUIElementSetAttributeValue((__bridge AXUIElementRef)field,kAXSelectedTextAttribute,
+                                                    (__bridge CFStringRef)text) != kAXErrorSuccess) {
+            NSAlert *a = NSAlert.new;
+            a.messageText = @"Couldn’t insert recent speech";
+            a.informativeText = AXIsProcessTrusted() ? @"Choose an editable text field, or copy the words instead." :
+                @"Allow Glance under Privacy & Security → Accessibility for direct insertion, or copy the words instead.";
+            [a addButtonWithTitle:@"Cancel"];
+            [a addButtonWithTitle:@"Copy"];
+            [NSApp activate];
+            if ([a runModal] == NSAlertSecondButtonReturn) {
+                [NSPasteboard.generalPasteboard clearContents];
+                [NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString];
+            }
         }
     }
 }

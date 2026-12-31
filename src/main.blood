@@ -22,6 +22,8 @@ priv extern service Mac {
     fn request(text: [u8], id: u64, final_line: bool, source: u64) = "gc_request"
     fn now() -> u64 = "gc_now"
     fn export_text(text: [u8], save: bool) = "gc_export"
+    fn insert(text: [u8]) = "gc_insert"
+    fn rolling() -> bool = "gc_rolling"
     fn alert(text: [u8]) = "gc_alert"
 }
 
@@ -85,6 +87,10 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         Mac.preview(s.position, s.language, s.translate, true)
     } else if e.kind == 6 || e.kind == 7 {
         Mac.export_text(transcript(s), e.kind == 7)
+    } else if e.kind == 26 && s.listening && !s.stopping {
+        Mac.insert(recent(s, Mac.now(), e.arg))
+    } else if e.kind == 27 && s.listening && !s.stopping {
+        if expire(mut s, Mac.now(), e.arg) { display(mut s) }
     } else if e.kind == 8 {
         reset(mut s)
         Mac.hide()
@@ -103,6 +109,7 @@ priv fn handle(mut s: Session, e: Event) needs { Mac } {
         leave_review(mut s, e.arg, Mac.now())
         display(mut s)
     } else if e.kind == 12 || e.kind == 13 {
+        if s.listening && Mac.rolling() { reset(mut s) }
         s.starting = false
         s.reviewing = false
         s.listening = false
