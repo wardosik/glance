@@ -1,0 +1,13 @@
+#import <Foundation/Foundation.h>
+
+// Called from the main-thread event loop. Storage and Keychain access run on
+// one private queue. No audio, drafts or translations enter the archive.
+NSInteger historyMode(void);
+void beginHistory(void);
+void recordWords(NSString *words, BOOL mic);
+void forgetSession(void);
+void maintainHistory(void);
+void loadHistory(void (^done)(NSArray *rows, NSString *warning));
+void eraseHistory(void (^done)(BOOL));
+void flushHistory(void);
+void historyChanged(void);

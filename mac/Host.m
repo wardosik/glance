@@ -1,4 +1,5 @@
 #import "Glance.h"
+#import "History.h"
 #import "Languages.h"
 #import "CaptionStream.h"
 #import "CaptionFlow.h"
@@ -12,7 +13,8 @@
 
 typedef struct { uint64_t kind, arg; } Event;
 static NSStatusItem *item;
-static CaptionPanel *panel;
+static CaptionPanel *panel, *compactPanel;
+static RestingNotch *island;
 static LiveButton *liveButton, *copyButton;
 static NSTimer *advance;
 static uint64_t displayedIndex, seenAt;
@@ -39,11 +41,11 @@ static NSUInteger position, language, lineCount;
 static NSScreen *screen;
 static EventHotKeyRef hotKey, historyKey, recallKey;
 static NSTimer *expiry, *copyFeedback;
-static BOOL recallDown;
+static BOOL recallDown, quitAfterFlush;
 static NSURLSessionDataTask *pendingCleanup;
 BOOL recallAvailable(void) { return recallKey != NULL; }
 bool gc_dual_input(void) { return bothInputs(); }
-bool gc_rolling(void) { return [NSUserDefaults.standardUserDefaults boolForKey:@"RollingHistory"]; }
+bool gc_rolling(void) { return historyMode()!=0; }
 
 #define BYTES(x) const uint8_t *x, size_t x##Len
 static NSString *string(const uint8_t *b, size_t n) {
@@ -213,7 +215,41 @@ static void resetStreams(void) {
     [translationStream reset];
 }
 
+static void showIsland(void) {
+    if (!compactPanel) {
+        compactPanel = [[CaptionPanel alloc] initWithContentRect:NSZeroRect
+            styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel
+            backing:NSBackingStoreBuffered defer:NO];
+        compactPanel.level = panel.level;
+        compactPanel.collectionBehavior = panel.collectionBehavior;
+        compactPanel.backgroundColor = NSColor.clearColor;
+        compactPanel.opaque = NO;
+        compactPanel.hidesOnDeactivate = NO;
+        compactPanel.animationBehavior = NSWindowAnimationBehaviorNone;
+        island = [[RestingNotch alloc] initWithFrame:NSZeroRect];
+        island.action = ^(NSInteger index) {
+            if (!index) showWorkspace();
+            else if (index == 1) markChapter();
+            else post(Toggle,0,nil);
+            [island expand:NO animated:YES];
+        };
+        compactPanel.contentView = island;
+    }
+    CGFloat width = MAX(surface.cameraWidth,166)+2*shoulder+84;
+    island.collapsed = NSMakeRect(round(NSMidX(panel.frame)-width/2), NSMaxY(panel.frame)-surface.menuHeight,
+                                  width,surface.menuHeight);
+    island.cameraWidth = MAX(surface.cameraWidth,166);
+    island.menuHeight = surface.menuHeight;
+    island.mode = inputName();
+    island.languages = @"● LIVE";
+    island.privacy = historyNotice();
+    [island expand:NO animated:NO];
+    [compactPanel orderFrontRegardless];
+}
+
 void gc_hide(void) {
+    if (live && !finishing && !starting && surface.docked && position==0) showIsland();
+    else [compactPanel orderOut:nil];
     reading = NO;
     [advance invalidate];
     advance = nil;
@@ -243,6 +279,8 @@ static BOOL rightToLeft(NSString *text) {
 }
 
 static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger layout, BOOL dual) {
+    BOOL opening = compactPanel.visible;
+    [compactPanel orderOut:nil];
     if (!stream) resetStreams();
     if (!screen || ![NSScreen.screens containsObject:screen]) screen = NSScreen.mainScreen;
     NSScreen *target = screen;
@@ -308,6 +346,17 @@ static void render(NSString *text, NSString *translated, BOOL stream, NSUInteger
     if (!stream || changedTarget) [translationStream updateAnimated:stream];
     if (!panel.visible || panelMotion.closing) {
         [panel orderFrontRegardless];
+        if (opening && dock && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+            CABasicAnimation *unfold = [CABasicAnimation animationWithKeyPath:@"transform"];
+            CGFloat sx = NSWidth(island.collapsed)/NSWidth(frame), sy = inset/NSHeight(frame);
+            CATransform3D t = CATransform3DMakeScale(sx,sy,1);
+            t.m42 = (NSHeight(frame)-inset)/2;
+            unfold.fromValue = [NSValue valueWithCATransform3D:t];
+            unfold.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+            unfold.duration = .24;
+            unfold.timingFunction = [CAMediaTimingFunction functionWithControlPoints:.2 :1 :.3 :1];
+            [surface.layer addAnimation:unfold forKey:@"unfold"];
+        }
         [panelMotion show:surface from:NSMakePoint(NSMidX(surface.bounds),dock ? NSHeight(surface.bounds) : NSMidY(surface.bounds))];
     }
     panel.ignoresMouseEvents = layout != 3 && (!panel.scrollEnabled || surface.revealMenu);
@@ -439,6 +488,12 @@ static OSStatus keyHandler(EventHandlerCallRef next, EventRef event, void *user)
 static GlanceDelegate *host;
 
 @implementation GlanceDelegate
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    if (!live && !starting && !finishing) { flushHistory(); return NSTerminateNow; }
+    quitAfterFlush = YES;
+    gc_stop();
+    return NSTerminateLater;
+}
 - (void)openControls:(NSButton *)sender {
     screen = item.button.window.screen ?: NSScreen.mainScreen;
     showControls(sender);
@@ -487,6 +542,10 @@ uint64_t gc_open(void) {
                 choice.target = args[index+1];
                 if (![choice.targets containsObject:choice.target]) exit(2);
             }
+            if (!fetch && NSProcessInfo.processInfo.environment[@"GLANCE_TEST_THREADS"])
+                [NSUserDefaults.standardUserDefaults setVolatileDomain:@{@"DecoderMode":
+                    [NSProcessInfo.processInfo.environment[@"GLANCE_TEST_THREADS"] isEqual:@"1"] ? @2 : @1}
+                    forName:NSArgumentDomain];
             if (!fetch) exit(smokeTest(args[2],[speechCodes() indexOfObject:code]));
             [LanguageDownload.new start:choice.packs completion:^(NSString *error) {
                 if (error) fprintf(stderr,"%s\n",error.UTF8String);
@@ -506,6 +565,15 @@ uint64_t gc_open(void) {
             exit(0);
         }
         events = NSMutableArray.array;
+        maintainHistory();
+        NSTimer *maintenance = [NSTimer scheduledTimerWithTimeInterval:600 repeats:YES block:^(NSTimer *timer) {
+            maintainHistory();
+            historyChanged();
+        }];
+        maintenance.tolerance = 30;
+        for (NSString *name in @[NSWorkspaceWillSleepNotification, NSWorkspaceSessionDidResignActiveNotification])
+            [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
+                usingBlock:^(NSNotification *note) { if ((live || starting) && !finishing) gc_stop(); }];
         host = GlanceDelegate.new;
         NSApp.delegate = host;
         [NSApp finishLaunching];
@@ -552,11 +620,12 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
             item.button.toolTip = preparing ? @"Glance · Starting…" : recording ? ([@"Glance · " stringByAppendingString:inputName()]) : @"Glance · Live captions";
             if (preparing || recording) render(preparing ? @"Starting…" : ([@"Listening to " stringByAppendingString:inputName()]), @"",NO,layout,showTranslation);
             if (recording) {
+                beginHistory();
                 if (RegisterEventHotKey(kVK_ANSI_V,optionKey|shiftKey,(EventHotKeyID){'Glnc',3},
                                         GetApplicationEventTarget(),0,&recallKey) != noErr) recallKey = NULL;
                 if (gc_rolling()) {
                     expiry = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
-                        post(ExpireHistory,recallSeconds()*1000,nil);
+                        post(ExpireHistory,historyMode()==2 ? 120000 : recallSeconds()*1000,nil);
                     }];
                 }
                 if (RegisterEventHotKey(kVK_ANSI_B,optionKey|cmdKey,(EventHotKeyID){'Glnc',2},
@@ -576,7 +645,8 @@ void gc_status(bool recording, bool preparing, bool stopping, uint64_t layout, u
             [pendingCleanup cancel];
             pendingCleanup = nil;
         }
-        if (finishing != stopping && stopping) gc_hide();
+        if (!recording || stopping || layout != 0) [compactPanel orderOut:nil];
+        if (finishing != stopping && stopping) { finishing = YES; gc_hide(); }
         if (position != layout || language != lang || bilingual != showTranslation) {
             LanguageChoice.current.enabled = showTranslation;
             [LanguageChoice.current save];
@@ -603,6 +673,12 @@ Event gc_next(void) {
                     continue;
                 }
                 NSString *value = event[2];
+                if (action == Final && live) recordWords(value,useMicrophone() && (!bothInputs() || [event[1] unsignedIntegerValue]>=1000));
+                if (action == Clear) forgetSession();
+                if (action == Stopped || action == Failed) {
+                    if (quitAfterFlush) { flushHistory(); [NSApp replyToApplicationShouldTerminate:YES]; }
+                    historyChanged();
+                }
                 if (action == Partial || action == Final) value = captionPhrases(value);
                 if (action == Final && [event[1] isEqual:events.firstObject[1]] && [events.firstObject.firstObject unsignedLongLongValue] == Partial)
                     action = FinalWithTail;

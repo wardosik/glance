@@ -18,6 +18,7 @@ build/libglancemt.a: .deps/ready scripts/archive.sh mac/Translate.cc
 $(BIN): build/libglancemt.a package.blood $(wildcard src/*.blood mac/*.h mac/*.m)
 	@mkdir -p $(@D)
 	blood build --release -o $@
+	strip -x $@
 
 build/Glance.icns: site/glance.svg scripts/icon.swift
 	mkdir -p build
@@ -45,7 +46,7 @@ test: check all
 	bash tests/smoke.sh
 
 test-overlay: all
-	clang -Wall -Werror -fobjc-arc -DGLANCE_TEST -Imac tests/overlay.m mac/LocalModel.m mac/Languages.m -lz -framework ApplicationServices -framework AppKit -framework Carbon -framework QuartzCore -framework CoreGraphics -o build/overlay-test
+	clang -Wall -Werror -fobjc-arc -DGLANCE_TEST -Imac tests/overlay.m mac/History.m mac/Workspace.m -lsqlite3 -framework Security mac/LocalModel.m mac/Languages.m -lz -framework ApplicationServices -framework AppKit -framework Carbon -framework QuartzCore -framework CoreGraphics -o build/overlay-test
 	build/overlay-test
 
 test-site:
@@ -60,3 +61,9 @@ zip: test
 
 clean:
 	rm -rf build
+
+.PHONY: test-workspace
+test-workspace:
+	mkdir -p build
+	clang -Wall -Werror -fobjc-arc -Imac tests/workspace.m mac/LocalModel.m -lsqlite3 -framework Security -framework AppKit -o build/workspace-test
+	build/workspace-test

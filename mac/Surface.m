@@ -1,3 +1,4 @@
+#import <QuartzCore/QuartzCore.h>
 // Paint the camera housing and the caption background in one pass. Coordinates
 // are AppKit points with y increasing from the bottom edge of the caption.
 #import "Surface.h"
@@ -100,5 +101,94 @@ static NSBezierPath *notchPath(NSRect bounds) {
     [[accent colorWithAlphaComponent:.14] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x-10,mid-10,width+20,20) xRadius:10 yRadius:10] fill];
     [_languages drawAtPoint:NSMakePoint(x,mid-7) withAttributes:lang];
+}
+@end
+
+@implementation RestingNotch {
+    NSTrackingArea *_tracking;
+    NSArray<NSButton *> *_buttons;
+}
+- (instancetype)initWithFrame:(NSRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.docked = YES;
+    self.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    self.wantsLayer = YES;
+    NSMutableArray *items = NSMutableArray.array;
+    NSArray *titles = @[@"Workspace",@"New chapter",@"Stop"];
+    NSArray *icons = @[@"clock.arrow.circlepath",@"bookmark",@"stop.fill"];
+    for (NSInteger i=0;i<3;i++) {
+        NSButton *b = [NSButton buttonWithTitle:titles[i] target:self action:@selector(choose:)];
+        b.tag = i;
+        b.image = [NSImage imageWithSystemSymbolName:icons[i] accessibilityDescription:nil];
+        b.imagePosition = NSImageLeading;
+        b.bezelStyle = NSBezelStylePush;
+        b.controlSize = NSControlSizeRegular;
+        b.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+        b.contentTintColor = i==2 ? NSColor.systemRedColor : NSColor.whiteColor;
+        b.hidden = YES;
+        [self addSubview:b];
+        [items addObject:b];
+    }
+    _buttons = items;
+    return self;
+}
+- (void)choose:(NSButton *)button { if (_action) _action(button.tag); }
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_tracking) [self removeTrackingArea:_tracking];
+    _tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited |
+        NSTrackingActiveAlways | NSTrackingInVisibleRect owner:self userInfo:nil];
+    [self addTrackingArea:_tracking];
+}
+- (void)mouseEntered:(NSEvent *)event { if (!_expanded) [self expand:YES animated:YES]; }
+- (void)mouseExited:(NSEvent *)event {
+    if (_expanded && !NSPointInRect(NSEvent.mouseLocation,self.window.frame)) [self expand:NO animated:YES];
+}
+- (void)expand:(BOOL)open animated:(BOOL)animated {
+    _expanded = open;
+    NSRect target = _collapsed;
+    if (open) {
+        target.size = NSMakeSize(MAX(470,self.cameraWidth+326),NSHeight(_collapsed)+91);
+        target.origin = NSMakePoint(round(NSMidX(_collapsed)-NSWidth(target)/2),NSMaxY(_collapsed)-NSHeight(target));
+    }
+    if (!animated || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        [self.window setFrame:target display:YES];
+    } else {
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+            ctx.duration = open ? .26 : .18;
+            ctx.timingFunction = [CAMediaTimingFunction functionWithControlPoints:.2 :1 :.3 :1];
+            [[self.window animator] setFrame:target display:YES];
+        }];
+    }
+    self.needsLayout = self.needsDisplay = YES;
+}
+- (void)layout {
+    [super layout];
+    CGFloat width = NSWidth(self.bounds)-2*shoulder-32;
+    CGFloat step = (width-96)/2;
+    for (NSButton *b in _buttons) {
+        b.hidden = !_expanded || NSHeight(self.bounds)<self.menuHeight+80;
+        b.frame = NSMakeRect(shoulder+16+step*b.tag,12,b.tag==2 ? 96 : step-4,31);
+    }
+}
+- (void)drawRect:(NSRect)dirty {
+    [super drawRect:dirty];
+    NSRect r = self.bounds;
+    CGFloat mid = NSMaxY(r)-self.menuHeight/2;
+    if ((NSWidth(r)-self.cameraWidth)/2 - shoulder - 24 < 108) {
+        [NSColor.systemMintColor setFill];
+        int heights[] = {5,10,16,8,4};
+        for (int i=0;i<5;i++)
+            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(shoulder+12+i*4,mid-heights[i]*.5,2,heights[i]) xRadius:1 yRadius:1] fill];
+        [NSColor.systemOrangeColor setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMaxX(r)-shoulder-24,mid-4,8,8)] fill];
+    }
+    if (!_expanded || NSHeight(r)<self.menuHeight+80) return;
+    NSRect card = NSMakeRect(shoulder+16,49,NSWidth(r)-2*shoulder-32,32);
+    [[NSColor colorWithWhite:1 alpha:.094] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:card xRadius:10 yRadius:10] fill];
+    [_privacy drawAtPoint:NSMakePoint(NSMinX(card)+12,NSMidY(card)-7)
+        withAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
+                         NSForegroundColorAttributeName:[NSColor colorWithWhite:.91 alpha:1]}];
 }
 @end

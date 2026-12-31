@@ -42,7 +42,12 @@
             if (t >= 1) continue;
             if (!frame) frame = _base.mutableCopy;
             double alpha = 1 - .22 * pow(1 - MAX(0, t), 3);
-            [frame addAttribute:NSForegroundColorAttributeName value:[_ink colorWithAlphaComponent:alpha]
+            NSColor *color = _ink;
+            if (!_translation && i+1 == _ranges.count) {
+                CGFloat lift = .75 * (1-MAX(0,t));
+                color = [_ink blendedColorWithFraction:lift ofColor:NSColor.systemMintColor] ?: _ink;
+            }
+            [frame addAttribute:NSForegroundColorAttributeName value:[color colorWithAlphaComponent:alpha]
                           range:_ranges[i].range];
         }
     }
@@ -96,7 +101,7 @@
     [self paintAt:now];
     if (_base && !_timer) {
         __weak CaptionStream *weakSelf = self;
-        _timer = [NSTimer timerWithTimeInterval:1.0/60 repeats:YES block:^(NSTimer *timer) {
+        _timer = [NSTimer timerWithTimeInterval:1.0/(NSProcessInfo.processInfo.lowPowerModeEnabled ? 30 : 60) repeats:YES block:^(NSTimer *timer) {
             [weakSelf paintAt:CACurrentMediaTime()];
         }];
         [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];

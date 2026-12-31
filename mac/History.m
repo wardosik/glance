@@ -1,0 +1,189 @@
+#import "Glance.h"
+#import "History.h"
+#import <Security/Security.h>
+#import <sqlite3.h>
+
+static dispatch_queue_t storage(void) {
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{ q = dispatch_queue_create("glance.history",DISPATCH_QUEUE_SERIAL); });
+    return q;
+}
+static sqlite3 *database;
+static SecKeyRef privateKey, publicKey;
+static NSMutableArray *session;
+static NSInteger mode;
+static double lastEntry, chapter;
+static BOOL failed;
+static NSString * const service = @"com.nirtamir.glance.history.v1";
+static const double day = 86400;
+
+NSInteger historyMode(void) {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    return [d objectForKey:@"HistoryMode"] ? [d integerForKey:@"HistoryMode"] : [d boolForKey:@"RollingHistory"];
+}
+NSString *historyNotice(void) {
+    return @[@"Session only   ·   No audio files", @"Rolling text   ·   Clears on stop",
+             @"Encrypted text   ·   Last 24 hours   ·   No audio files"][MIN(2,MAX(0,historyMode()))];
+}
+
+static NSString *folder(void) {
+    return [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,NSUserDomainMask,YES).firstObject
+            stringByAppendingPathComponent:@"Glance/History"];
+}
+static BOOL openStore(BOOL create) {
+    if (database) return YES;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *dir = folder();
+    if (create && ![fm createDirectoryAtPath:dir withIntermediateDirectories:YES
+                                 attributes:@{NSFilePosixPermissions:@0700} error:nil]) return NO;
+    NSString *path = [dir stringByAppendingPathComponent:@"captions.sqlite"];
+    int flags = SQLITE_OPEN_READWRITE | (create ? SQLITE_OPEN_CREATE : 0);
+    if (sqlite3_open_v2(path.fileSystemRepresentation,&database,flags,NULL)==SQLITE_OK &&
+        sqlite3_exec(database,"PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS entries (t REAL, sealed BLOB NOT NULL); CREATE INDEX IF NOT EXISTS by_time ON entries(t);",NULL,NULL,NULL)==SQLITE_OK) {
+        [fm setAttributes:@{NSFilePosixPermissions:@0600} ofItemAtPath:path error:nil];
+        [[NSURL fileURLWithPath:dir] setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+        return YES;
+    }
+    sqlite3_close(database);
+    database = NULL;
+    return NO;
+}
+
+static BOOL keys(BOOL create) {
+    if (privateKey && publicKey) return YES;
+    if (!privateKey) {
+        NSData *tag = [service dataUsingEncoding:NSUTF8StringEncoding];
+        NSDictionary *query = @{(__bridge id)kSecClass:(__bridge id)kSecClassKey,
+            (__bridge id)kSecAttrApplicationTag:tag, (__bridge id)kSecAttrKeyClass:(__bridge id)kSecAttrKeyClassPrivate,
+            (__bridge id)kSecAttrKeyType:(__bridge id)kSecAttrKeyTypeECSECPrimeRandom,
+            (__bridge id)kSecReturnRef:@YES};
+        OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query,(CFTypeRef *)&privateKey);
+        if (status == errSecItemNotFound && create) {
+            NSDictionary *attrs = @{(__bridge id)kSecAttrKeyType:(__bridge id)kSecAttrKeyTypeECSECPrimeRandom,
+                (__bridge id)kSecAttrKeySizeInBits:@256,
+                (__bridge id)kSecPrivateKeyAttrs:@{(__bridge id)kSecAttrIsPermanent:@YES,
+                    (__bridge id)kSecAttrLabel:@"Glance local history",(__bridge id)kSecAttrApplicationTag:tag}};
+            privateKey = SecKeyCreateRandomKey((__bridge CFDictionaryRef)attrs,NULL);
+        }
+    }
+    if (privateKey && !publicKey) publicKey = SecKeyCopyPublicKey(privateKey);
+    return publicKey != NULL;
+}
+
+static BOOL prune(double now) {
+    sqlite3_stmt *stmt = NULL;
+    BOOL ok = sqlite3_prepare_v2(database,"DELETE FROM entries WHERE t < ?",-1,&stmt,NULL)==SQLITE_OK &&
+        sqlite3_bind_double(stmt,1,now-day)==SQLITE_OK && sqlite3_step(stmt)==SQLITE_DONE;
+    sqlite3_finalize(stmt);
+    return ok;
+}
+
+static BOOL saveRow(NSDictionary *entry) {
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:entry format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+    if (!data || !keys(YES)) return NO;
+    NSData *sealed = CFBridgingRelease(SecKeyCreateEncryptedData(publicKey,
+        kSecKeyAlgorithmECIESEncryptionCofactorX963SHA256AESGCM,(__bridge CFDataRef)data,NULL));
+    if (!sealed) return NO;
+    sqlite3_stmt *stmt = NULL;
+    BOOL ok = sqlite3_prepare_v2(database,"INSERT INTO entries VALUES (?,?)",-1,&stmt,NULL)==SQLITE_OK &&
+        sqlite3_bind_double(stmt,1,[entry[@"t"] doubleValue])==SQLITE_OK &&
+        sqlite3_bind_blob(stmt,2,sealed.bytes,(int)sealed.length,SQLITE_TRANSIENT)==SQLITE_OK &&
+        sqlite3_step(stmt)==SQLITE_DONE;
+    sqlite3_finalize(stmt);
+    return ok;
+}
+
+static void reportFailure(void) {
+    if (failed) return;
+    failed = YES;
+    dispatch_async(dispatch_get_main_queue(),^{
+        NSAlert *alert = NSAlert.new;
+        alert.messageText = @"Glance can’t save history";
+        alert.informativeText = @"Check Keychain access and disk space. Captions continue with temporary text only. Restart captions to retry.";
+        [alert runModal];
+    });
+}
+void maintainHistory(void) {
+    dispatch_async(storage(),^{
+        if (openStore(NO) && !prune(NSDate.date.timeIntervalSince1970) && mode==2) reportFailure();
+    });
+}
+void beginHistory(void) {
+    NSInteger selected = historyMode();
+    dispatch_async(storage(),^{
+        mode = selected;
+        session = selected==0 ? NSMutableArray.array : nil;
+        failed = NO;
+        chapter = lastEntry = 0;
+        if (mode==2 && (!openStore(YES) || !keys(YES) || !prune(NSDate.date.timeIntervalSince1970))) reportFailure();
+        dispatch_async(dispatch_get_main_queue(), ^{ historyChanged(); });
+    });
+}
+void markChapter(void) {
+    dispatch_async(storage(),^{ chapter = 0; });
+}
+void forgetSession(void) {
+    dispatch_async(storage(),^{
+        [session removeAllObjects];
+        dispatch_async(dispatch_get_main_queue(), ^{ historyChanged(); });
+    });
+}
+
+static void appendWords(NSString *words, BOOL mic, double t) {
+    if (mode==1 || failed) return;
+    if (!chapter || t-lastEntry >= 180 || t<lastEntry) chapter = t;
+    lastEntry = t;
+    NSDictionary *row = @{@"t":@(t),@"chapter":@(chapter),@"mic":@(mic),@"text":words};
+    if (mode==2) {
+        if (!saveRow(row)) reportFailure();
+    } else [session addObject:row];
+}
+void recordWords(NSString *words, BOOL mic) {
+    if (!words.length) return;
+    double t = NSDate.date.timeIntervalSince1970;
+    dispatch_async(storage(),^{ @autoreleasepool { appendWords(words,mic,t); } });
+}
+static NSArray *readRows(double now, BOOL *invalid) {
+    NSMutableArray *rows = NSMutableArray.array;
+    sqlite3_stmt *stmt = NULL;
+    if (!prune(now) || sqlite3_prepare_v2(database,"SELECT sealed FROM entries ORDER BY t",-1,&stmt,NULL)!=SQLITE_OK) {
+        *invalid = YES;
+        return rows;
+    }
+    int status;
+    while ((status=sqlite3_step(stmt))==SQLITE_ROW) @autoreleasepool {
+        if (!keys(NO)) { *invalid = YES; break; }
+        NSData *sealed = [NSData dataWithBytes:sqlite3_column_blob(stmt,0) length:sqlite3_column_bytes(stmt,0)];
+        NSData *plain = CFBridgingRelease(SecKeyCreateDecryptedData(privateKey,
+            kSecKeyAlgorithmECIESEncryptionCofactorX963SHA256AESGCM,(__bridge CFDataRef)sealed,NULL));
+        NSDictionary *row = plain ? [NSPropertyListSerialization propertyListWithData:plain options:0 format:nil error:nil] : nil;
+        if ([row isKindOfClass:NSDictionary.class] && [row[@"text"] isKindOfClass:NSString.class] &&
+            [row[@"t"] doubleValue] >= now-day) [rows addObject:row];
+        else *invalid = YES;
+    }
+    if (status!=SQLITE_DONE) *invalid = YES;
+    sqlite3_finalize(stmt);
+    return rows;
+}
+void loadHistory(void (^done)(NSArray *,NSString *)) {
+    dispatch_async(storage(),^{ @autoreleasepool {
+        BOOL invalid = failed;
+        NSArray *saved = @[];
+        if (openStore(NO)) saved = readRows(NSDate.date.timeIntervalSince1970,&invalid);
+        else if ([NSFileManager.defaultManager fileExistsAtPath:[folder() stringByAppendingPathComponent:@"captions.sqlite"]]) invalid = YES;
+        NSArray *rows = [saved arrayByAddingObjectsFromArray:session ?: @[]];
+        NSString *message = invalid ? @"Some history is unavailable. Check Keychain and storage." : nil;
+        dispatch_async(dispatch_get_main_queue(),^{ done(rows,message); });
+    }});
+}
+void eraseHistory(void (^done)(BOOL)) {
+    dispatch_async(storage(),^{
+        BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:[folder() stringByAppendingPathComponent:@"captions.sqlite"]];
+        BOOL ok = (!exists && !database) || (openStore(NO) && sqlite3_exec(database,"DELETE FROM entries",NULL,NULL,NULL)==SQLITE_OK);
+        [session removeAllObjects];
+        chapter = 0;
+        dispatch_async(dispatch_get_main_queue(),^{ done(ok); });
+    });
+}
+void flushHistory(void) { dispatch_sync(storage(),^{}); }

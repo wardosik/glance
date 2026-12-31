@@ -322,6 +322,14 @@ int main() {
         gc_hide();
         testStreaming();
         live = YES;
+        showIsland();
+        [island expand:NO animated:NO];
+        snap(island,@"build/compact.png");
+        [island expand:YES animated:NO];
+        [island layoutSubtreeIfNeeded];
+        snap(island,@"build/island.png");
+        NSCAssert(NSMaxY(compactPanel.frame)==NSMaxY(island.collapsed),@"Island pinned at top");
+        [compactPanel orderOut:nil];
         testWordIntervals();
         testFastSpeech();
         [choice chooseSource:@"en"];

@@ -1,4 +1,5 @@
 #import "Glance.h"
+#import "History.h"
 #import "Languages.h"
 #import <QuartzCore/QuartzCore.h>
 
@@ -129,7 +130,7 @@ static NSPopover *popover;
 @property NSSwitch *translate;
 @property NSPopUpButton *languages, *targets, *engine, *sourceMenu;
 @property NSPopUpButton *duration, *models;
-@property NSButton *rolling;
+@property NSPopUpButton *rolling;
 @property NSTextField *recallLabel;
 @property LanguageDownload *download;
 @property NSTimer *progressTimer;
@@ -259,10 +260,15 @@ static NSPopover *popover;
     _duration.target = self;
     _duration.action = @selector(changeRecall:);
     [self.view addSubview:_duration];
-    _rolling = [NSButton checkboxWithTitle:@"Keep only this window · Clear on stop" target:self action:@selector(changeRecall:)];
-    _rolling.frame = NSMakeRect(17,142,320,23);
+    [self text:@"History" frame:NSMakeRect(16,143,118,18) size:13 color:0xe1e2e9];
+    _rolling = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(144,137,194,28)];
+    [_rolling addItemsWithTitles:@[@"Session · In memory", @"Rolling · Clear on stop", @"Encrypted · 24 hours"]];
     _rolling.font = [NSFont systemFontOfSize:12];
-    _rolling.state = gc_rolling();
+    [_rolling setAccessibilityLabel:@"History retention"];
+    _rolling.target = self;
+    _rolling.action = @selector(changeRecall:);
+    [_rolling selectItemAtIndex:historyMode()];
+    _rolling.toolTip = historyNotice();
     [self.view addSubview:_rolling];
     _previous = [self button:@"" symbol:@"chevron.left" frame:NSMakeRect(18,96,36,35) action:PreviousCaption];
     _previous.toolTip = @"Previous phrase";
@@ -275,7 +281,14 @@ static NSPopover *popover;
     _summary = [self text:@"" frame:NSMakeRect(16,51,315,17) size:11 color:0xadadba];
     _clipButton = [self button:@"Copy" symbol:@"doc.on.doc" frame:NSMakeRect(10,12,84,30) action:CopyText];
     _save = [self button:@"Save…" symbol:@"square.and.arrow.down" frame:NSMakeRect(99,12,82,30) action:SaveText];
+    MenuAction *workspaceButton = [self button:@"History" symbol:@"clock.arrow.circlepath" frame:NSMakeRect(178,12,84,30) action:Quit];
+    workspaceButton.action = @selector(openHistory:);
+    workspaceButton.toolTip = @"Open workspace and search conversations";
     _clear = [self button:@"Clear" symbol:@"trash" frame:NSMakeRect(252,12,92,30) action:Clear];
+}
+- (void)openHistory:(id)sender {
+    [popover performClose:nil];
+    showWorkspace();
 }
 - (void)populateModels:(NSArray *)names {
     [_models removeAllItems];
@@ -305,7 +318,16 @@ static NSPopover *popover;
 - (void)changeRecall:(id)sender {
     NSInteger seconds[] = {30,60,120};
     [NSUserDefaults.standardUserDefaults setInteger:seconds[_duration.indexOfSelectedItem] forKey:@"RecallSeconds"];
-    [NSUserDefaults.standardUserDefaults setBool:_rolling.state == NSControlStateValueOn forKey:@"RollingHistory"];
+    if (sender == _rolling && _rolling.indexOfSelectedItem == 2 && historyMode()!=2) {
+        NSAlert *a = NSAlert.new;
+        a.messageText = @"Save encrypted transcripts on this Mac?";
+        a.informativeText = @"Future final text and input labels will be encrypted with a Keychain key. Timestamps remain visible on disk. History expires after 24 hours while Glance runs or on next launch. No audio files are kept. Changing modes does not erase prior history.";
+        [a addButtonWithTitle:@"Cancel"];
+        [a addButtonWithTitle:@"Enable history"];
+        if ([a runModal]!=NSAlertSecondButtonReturn) { [_rolling selectItemAtIndex:historyMode()]; return; }
+    }
+    [NSUserDefaults.standardUserDefaults setInteger:_rolling.indexOfSelectedItem forKey:@"HistoryMode"];
+    _rolling.toolTip = historyNotice();
 }
 - (void)changeInput:(NSPopUpButton *)sender {
     [NSUserDefaults.standardUserDefaults setInteger:sender.indexOfSelectedItem forKey:@"Microphone"];
@@ -427,7 +449,7 @@ static NSPopover *popover;
         } else post(Translate,0,nil);
         return;
     }
-    if (kind == Quit) { gc_stop(); [NSApp terminate:nil]; return; }
+    if (kind == Quit) { [NSApp terminate:nil]; return; }
     if (kind == LookBack && _history.active) kind = ReturnToLive;
     if (kind == Clear && !_clearTimer) {
         _clear.danger = YES;
@@ -529,7 +551,7 @@ void updateControls(BOOL live, BOOL starting, BOOL finishing, BOOL hasShortcut, 
     controls.clipButton.enabled = controls.save.enabled = count > 0;
     controls.clear.enabled = count > 0 && !live && !starting;
     if (!controls.clear.enabled && controls.clearTimer) [controls cancelClear];
-    controls.summary.stringValue = count ? [NSString stringWithFormat:@"%lu caption%@ · %@",(unsigned long)count,
+    controls.summary.stringValue = live && historyMode()!=0 ? historyNotice() : count ? [NSString stringWithFormat:@"%lu caption%@ · %@",(unsigned long)count,
         count == 1 ? @"" : @"s", live ? @"In memory" : @"Save before your next session"] :
         live ? @"Waiting for the first caption…" : @"No transcript yet";
 }
